@@ -236,6 +236,41 @@ async function createPayFirstCheckout({ bookingEventId, amountCents, serviceName
 }
 
 /**
+ * One Checkout for a whole journey (one line: the journey name and its own
+ * price). The webhook routes it by metadata.journey / the journey row's
+ * stripe_session_id — never by booking_event_ids, so the cart path ignores it.
+ */
+async function createJourneyCheckout({ journeyBookingId, amountCents, journeyName, description, from, customerEmail }) {
+  const minutes = Math.max(31, parseInt(process.env.PAYMENT_TIMEOUT_MINUTES || '31', 10) || 31);
+  const wa = String(process.env.WHATSAPP_BUSINESS_NUMBER || '').replace(/\D/g, '');
+  const returnUrl = wa && !String(from || '').startsWith('web_') ? `https://wa.me/${wa}` : 'https://renessence.com';
+  const session = await stripe.checkout.sessions.create({
+    payment_method_types: ['card', 'ideal'],
+    payment_method_options: CARD_PAYMENT_OPTIONS,
+    line_items: [{
+      price_data: {
+        currency: 'eur',
+        product_data: { name: `${journeyName} journey`, ...(description ? { description: String(description).slice(0, 300) } : {}) },
+        unit_amount: amountCents,
+      },
+      quantity: 1,
+    }],
+    mode: 'payment',
+    customer_email: customerEmail || undefined,
+    success_url: returnUrl,
+    cancel_url: returnUrl,
+    metadata: {
+      journey: 'true',
+      journey_booking_id: String(journeyBookingId),
+      from: String(from || ''),
+    },
+    expires_at: Math.floor(Date.now() / 1000) + minutes * 60,
+  });
+  logger.info(`Stripe journey session created: ${session.id} for journey ${journeyBookingId}`);
+  return { sessionId: session.id, paymentUrl: session.url, expiresAt: session.expires_at };
+}
+
+/**
  * Everything about a Checkout Session the money paths need, or null if Stripe
  * can't be reached (callers treat null as "unknown" and do nothing).
  */
@@ -496,6 +531,7 @@ module.exports = {
   expireSession,
   constructWebhookEvent,
   getPriceInCents,
+  createJourneyCheckout,
   getPrice,
   requiresOnlinePayment,
   selectBillableItems,

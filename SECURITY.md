@@ -1,5 +1,5 @@
 # Veiligheid
-Laatste check: 2026-11-25, commit 428dc50, scope repo
+Laatste check: 2026-12-01, scope diff (journeys) op basis van de repo-check van 2026-11-25 (commit 428dc50)
 
 | Cat | Status | Open |
 |---|---|---|
@@ -19,3 +19,11 @@ Laatste check: 2026-11-25, commit 428dc50, scope repo
 - [D3] `innerHTML` in `public/widget.js`: alle dynamische tekst gaat door `escHtml`/`escAttr`.
 - [D7] Regexen in `src/agents/reply-guards.js` draaien op modeloutput van beperkte lengte, niet op vrije gebruikersinvoer.
 - [E3] `trust proxy` staat op 1 hop: de app draait achter precies een eigen reverse proxy.
+
+## Diff-check journeys (2026-12-01)
+Nieuwe agent-tools find_journey_times en book_journey, journey.service (Stripe paid/expired), tabel journey_bookings.
+- [D1] gefixt: `updateJourneyIfStatus` zet alleen kolommen uit een vaste lijst; een onbekende sleutel wordt geweigerd zonder query (tests/journey-expiry.test.js).
+- [D2/D9] gefixt: de datum van het model in find_journey_times moet een echte dag zijn, van vandaag tot 90 dagen vooruit; anders gaat er niets naar Mindbody (tests/find-journey-times.test.js).
+- [D9] book_journey boekt alleen een schema dat de server zelf heeft aangeboden, en alleen na een echte Confirm-tik.
+- [B4] annuleren van een journey breidt alleen uit naar stappen van de eigen journey van de afzender, na de bestaande eigendomscheck.
+- [E10] journey-betalingen worden alleen verwerkt na de Stripe-signaturecheck; de journey wordt gevonden via de eigen sessie-id in de database.

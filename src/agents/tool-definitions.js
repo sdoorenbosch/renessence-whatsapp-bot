@@ -7,6 +7,41 @@ const TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'find_journey_times',
+      description: 'Find complete schedules for a JOURNEY (fixed sequence of treatments booked and paid as one order). The server combines the times so every step is free and the wait between steps is 15–45 minutes. ALWAYS use this for a journey — never chain check_availability results yourself. Returns up to 3 itineraries (id + step times) to show the customer, or the next day that has one.',
+      parameters: {
+        type: 'object',
+        properties: {
+          journey_id: { type: 'string', enum: ['recover', 'radiance'], description: 'Which journey.' },
+          variant: { type: 'string', enum: ['full', 'short'], description: 'full = the complete journey; short = the shorter version.' },
+          date: { type: 'string', description: 'Day to search, YYYY-MM-DD.' },
+          oxygen: { type: 'string', enum: ['lying', 'seated'], description: 'Hyperbaric Oxygen Hydroxy position the customer chose. Required for journeys that start with Oxygen; ask the customer first.' },
+          therapist_id: { type: 'number', description: 'ONLY when the customer asked for a specific massage therapist: their staff id. Otherwise leave it out — a free therapist is booked automatically.' },
+        },
+        required: ['journey_id', 'variant', 'date'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'book_journey',
+      description: 'Book a journey the customer chose from find_journey_times, AFTER they tapped Confirm on the journey summary. Books every step together and creates ONE payment link for the journey price (always paid upfront). Only pass an itinerary id that find_journey_times returned.',
+      parameters: {
+        type: 'object',
+        properties: {
+          itinerary_id: { type: 'string', description: 'The itinerary id exactly as returned by find_journey_times (e.g. "jrn_radiance_full_seated_20261204_1000_1050_1140").' },
+          client_name: { type: 'string', description: 'Customer full name.' },
+          client_email: { type: 'string', description: 'Customer email, only as typed by the customer or already known.' },
+          client_phone: { type: 'string', description: 'Web chat only: a phone number the visitor typed.' },
+        },
+        required: ['itinerary_id', 'client_name', 'client_email'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'check_availability',
       description: 'Check available booking slots for a treatment. Call this when the user wants to book and has indicated a date or time preference.',
       parameters: {

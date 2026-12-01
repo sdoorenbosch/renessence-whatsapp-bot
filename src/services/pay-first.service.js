@@ -280,7 +280,9 @@ async function closeOpenCheckoutsForHandoff(from) {
   const rows = await db.getPayFirstRowsForPhone(from);
   if (!rows) return [];
   const closed = [];
-  for (const row of rows.filter(r => r.status === 'awaiting_payment')) {
+  // A journey's massage shares the journey's one Stripe session: closing it
+  // would release the whole journey (journey.service owns it).
+  for (const row of rows.filter(r => r.status === 'awaiting_payment' && !r.pay_first?.journeyBookingId)) {
     const r = await closeCheckout(row, 'handoff');
     if (r === 'expired') closed.push(row.service_name || 'treatment');
   }
@@ -296,7 +298,8 @@ async function closeOpenCheckoutsForHandoff(from) {
  * Returns null to proceed with a new checkout, or a result for the model.
  */
 async function guardExisting(from, sessionTypeId, startDateTime, { replacePending = false, keepPending = false, clientName = null, clientEmail = null } = {}) {
-  const rows = await db.getPayFirstRowsForPhone(from);
+  // Journey massages are not single links: never re-shared, replaced or closed here.
+  const rows = (r => (Array.isArray(r) ? r.filter(x => !x.pay_first?.journeyBookingId) : r))(await db.getPayFirstRowsForPhone(from));
   if (rows === null) {
     return { error: 'booking_temporarily_unavailable', message: 'Our booking system could not be checked just now. Apologise and ask the customer to try again in a few minutes. Do NOT create or promise a payment link.' };
   }
@@ -586,6 +589,8 @@ async function confirmBooked(row, appointment, { adopted = false } = {}) {
   mindbodyService.invalidateRoomOccupancy(pf.startDateTime);
   const fresh = { ...row, pay_first: { ...pf, staffName: swapped ? null : pf.staffName, bookedStaffName: staffName || null } };
   const lang = langOf(fresh);
+  // A journey's massage: the journey sends ONE confirmation for every step.
+  if (pf.journeyBookingId && pf.journeyConfirmPending) return;
   await sendGuestMessage(row.phone, T.booked(lang, textParams(fresh, lang)));
   if (pf.customerEmail) {
     emailService.sendBookingConfirmationEmail({
@@ -822,6 +827,8 @@ async function sweep() {
   for (const row of rows) {
     try {
       const age = now - new Date(row.created_at).getTime();
+      // An unpaid journey massage is released with its journey (journey.service sweep).
+      if (row.status === 'awaiting_payment' && row.pay_first?.journeyBookingId) continue;
       if (row.status === 'awaiting_payment') {
         if (age < 5 * 60 * 1000) continue;
         if (!row.stripe_session_id) {

@@ -16,6 +16,9 @@ const { SERVICE_DURATIONS, FIXED_GRID_SERVICES, fitMinutes, slotTimesFor } = req
 const dynamicCatalogService = require('../services/dynamic-catalog.service');
 const payFirst = require('../services/pay-first.service');
 const payFirstCfg = require('../config/pay-first');
+const journeysCfg = require('../config/journeys');
+const { planItineraries } = require('../services/journey-planner.service');
+const journeyService = require('../services/journey.service');
 const settings = require('../services/settings.service');
 const guestEmail = require('../utils/guest-email');
 const { longDate } = require('./business-facts');
@@ -181,7 +184,10 @@ function weekdayMismatch(named, days) {
 /** The day(s) of a check_availability result in both languages: the model writes a day by copying one of these. */
 const dayList = (dates) => dates.map(d => ({ date: d, label: dayLabel(d, 'en'), labelNl: dayLabel(d, 'nl') }));
 
-async function toolCheckAvailability(from, { session_type_ids, start_date, end_date, part_of_day, weekday }) {
+// `raw` (find_journey_times): every bookable slot after all the same checks,
+// without the 10-row cap, part-of-day filter or recording offeredSlots — a
+// journey's single steps must never become bookable on their own.
+async function toolCheckAvailability(from, { session_type_ids, start_date, end_date, part_of_day, weekday }, { raw = false } = {}) {
   // Discontinued treatments never reach Mindbody: drop their IDs, and if
   // nothing else was asked for, answer with the removed-from-menu message.
   const discontinued = session_type_ids.filter(id => DISCONTINUED_SESSION_TYPES.has(Number(id)));
@@ -427,6 +433,8 @@ async function toolCheckAvailability(from, { session_type_ids, start_date, end_d
     };
   }
 
+  if (raw) return { slots: usable };
+
   if (usable.length === 0) {
     if (payFirstHiddenByLead > 0) {
       return {
@@ -615,6 +623,299 @@ function recordPendingBooking(from, booking) {
 // the slots this customer was genuinely offered + their language. Fire and
 // forget — see db.saveConversationState for why the cart and the confirmation
 // gates are deliberately not part of it.
+// How many days after the asked date find_journey_times looks for the next
+// day with a complete schedule (one availability call per treatment covers it).
+const JOURNEY_LOOKAHEAD_DAYS = 7;
+// How far ahead a journey can be searched (Mindbody's own horizon is similar).
+const JOURNEY_MAX_DAYS_AHEAD = 90;
+
+function nextDayIso(day, n) {
+  const [y, m, d] = String(day).slice(0, 10).split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + n, 12));
+  return t.toISOString().slice(0, 10);
+}
+
+/**
+ * Complete journey schedules for one day (or the first later day that has
+ * one). The server combines the times: the model must never chain
+ * check_availability results itself. What is offered is remembered in
+ * offeredJourneys — book_journey books nothing else.
+ */
+/** "€103.50" / "€148.50" / "€117" — journey prices can have cents now (10% off). */
+const eurLabel = (cents) => `€${Number(cents) % 100 === 0 ? Number(cents) / 100 : (Number(cents) / 100).toFixed(2)}`;
+
+/** Where a website visitor continues with what this chat can't book. */
+function whatsAppLink() {
+  const n = String(process.env.WHATSAPP_BUSINESS_NUMBER || settings.snapshot()?.contact?.phone || '').replace(/\D/g, '');
+  return n ? `https://wa.me/${n}` : null;
+}
+
+async function toolFindJourneyTimes(from, { journey_id, variant, date, oxygen, therapist_id }) {
+  const journey = journeysCfg.getJourney(journey_id, variant, { oxygen });
+  if (!journey) {
+    return { error: 'journey_not_available', message: 'This journey is not offered (yet). Do not invent a price or times; tell the customer kindly and offer the separate treatments or a handoff to the team.' };
+  }
+  // The website chat cannot take a pay-first massage: send them to WhatsApp
+  // straight away rather than after they picked a time (team, 1 Dec 2026).
+  if (isWebSession(from) && journey.steps.some(s => payFirstCfg.isPayFirst(s.sessionTypeId))) {
+    const link = whatsAppLink();
+    return {
+      error: 'whatsapp_only',
+      message: `${journey.name} includes a massage, which is paid online before it is booked — that is not possible in this website chat. Invite the customer warmly to continue on WhatsApp${link ? ` and give this link exactly: ${link}` : ''}, where the journey can be booked.`,
+    };
+  }
+  if (journey.needsOxygen && !journey.oxygen) {
+    return { error: 'oxygen_choice_required', message: 'This journey starts with Hyperbaric Oxygen Hydroxy (30 min). Ask the customer whether they prefer it LYING or SEATED (buttons), then call find_journey_times again with oxygen "lying" or "seated".' };
+  }
+  // The date comes from the model: a real day, not in the past, within the
+  // booking horizon — anything else never reaches Mindbody.
+  const day = String(date || '').slice(0, 10);
+  const today = formatDateISO(new Date());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(new Date(`${day}T12:00:00`).getTime()) || day < today || day > nextDayIso(today, JOURNEY_MAX_DAYS_AHEAD)) {
+    return { error: 'invalid_date', message: `Use a real date (YYYY-MM-DD) from today up to ${JOURNEY_MAX_DAYS_AHEAD} days ahead. Check the calendar in the Session section and ask the customer if unsure.` };
+  }
+  const lastDay = nextDayIso(day, JOURNEY_LOOKAHEAD_DAYS);
+  const ids = [...new Set(journey.steps.map(s => s.sessionTypeId))];
+  const avail = await toolCheckAvailability(from, { session_type_ids: ids, start_date: day, end_date: lastDay }, { raw: true });
+  if (avail.error) return { error: avail.error, message: avail.message || 'Availability could not be checked right now. Apologise and try again shortly.' };
+  if (avail.repeated_failure) return avail;
+  // A therapist only when the guest asked for one (team): their massage times only.
+  const wanted = Number(therapist_id) || null;
+  const slots = (avail.slots || []).filter(s => !wanted || !payFirstCfg.isPayFirst(s.sessionTypeId) || Number(s.staffId) === wanted);
+
+  let foundDay = null;
+  let itineraries = [];
+  for (let n = 0; n <= JOURNEY_LOOKAHEAD_DAYS; n++) {
+    const d = nextDayIso(day, n);
+    const slotsByStep = journey.steps.map(step => slots.filter(s =>
+      Number(s.sessionTypeId) === step.sessionTypeId && String(s.dateTime).startsWith(d)));
+    itineraries = planItineraries(journey.steps, slotsByStep);
+    if (itineraries.length) { foundDay = d; break; }
+  }
+  // The id names journey, variant, Oxygen position and day: grid times repeat
+  // every day, and an id of times alone let a tap on Friday's row book
+  // Saturday (review).
+  if (foundDay) {
+    const tag = `jrn_${journey.id}_${journey.variant}_${journey.oxygen ? `${journey.oxygen}_` : ''}${foundDay.replace(/-/g, '')}_`;
+    itineraries = itineraries.map(it => ({
+      ...it,
+      id: tag + it.id.slice(4),
+      steps: it.steps.map(s => (wanted && payFirstCfg.isPayFirst(s.sessionTypeId) ? { ...s, staffRequested: true } : s)),
+    }));
+  }
+
+  const base = { journey: journey.id, variant: journey.variant, name: journey.name, description: journey.description, price: eurLabel(journey.priceCents), regular_price: eurLabel(journey.regularCents), discount: '10% off the regular prices', date: day };
+  if (!foundDay) {
+    return { ...base, no_availability: true, itineraries: [], message: `No complete ${journey.name} schedule on ${day} or the ${JOURNEY_LOOKAHEAD_DAYS} days after. Tell the customer honestly and suggest another date; never build a schedule from separate times.` };
+  }
+
+  const prior = conversationService.get(from)?.offeredJourneys || [];
+  const fresh = itineraries.map(it => ({ id: it.id, journeyId: journey.id, variant: journey.variant, oxygen: journey.oxygen, date: foundDay, steps: it.steps }));
+  const key = (o) => `${o.journeyId}_${o.variant}_${o.date}_${o.id}`;
+  const freshKeys = new Set(fresh.map(key));
+  conversationService.set(from, { offeredJourneys: [...prior.filter(o => !freshKeys.has(key(o))), ...fresh].slice(-50) });
+  persistGuardState(from);
+
+  const shown = itineraries.map(it => ({
+    id: it.id,
+    steps: it.steps.map(s => ({ label: s.label, time: String(s.dateTime).slice(11, 16) })),
+    waitMinutes: it.gaps,
+  }));
+  if (foundDay !== day) return { ...base, no_availability: true, next_available_date: foundDay, itineraries: shown };
+  return { ...base, itineraries: shown };
+}
+
+/** Each step's share of the journey price, pro rata to the single prices; the last step takes the rounding. */
+function journeyShares(priceCents, steps) {
+  const singles = steps.map(s => paymentService.getPriceInCents(s.sessionTypeId) || 0);
+  const total = singles.reduce((a, b) => a + b, 0);
+  if (!total) return steps.map((_, i) => (i === steps.length - 1 ? priceCents : 0));
+  const shares = singles.map(c => Math.round((priceCents * c) / total));
+  shares[shares.length - 1] = priceCents - shares.slice(0, -1).reduce((a, b) => a + b, 0);
+  return shares;
+}
+
+function journeyScheduleLine(steps) {
+  return steps.map(s => `${String(s.dateTime).slice(11, 16)} ${s.label}`).join(' · ');
+}
+
+function journeyLinkMessage(journey, steps, lang) {
+  const day = dayLabel(steps[0].dateTime, lang);
+  const price = eurLabel(journey.priceCents);
+  return lang === 'nl'
+    ? `Hier is de betaallink voor je ${journey.name} journey op ${day}:\n${journeyScheduleLine(steps)}\n\nTotaal ${price}, vooraf te betalen. De link is 30 minuten geldig; daarna geven we de tijden weer vrij.`
+    : `Here is the payment link for your ${journey.name} journey on ${day}:\n${journeyScheduleLine(steps)}\n\nTotal ${price}, paid upfront. The link is valid for 30 minutes; after that the times are released.`;
+}
+
+const JOURNEY_SLOT_UNAVAILABLE = {
+  error: 'journey_slot_unavailable',
+  message: 'One of the times in this journey can no longer be booked, so NOTHING was booked or charged. Apologise briefly (do not say someone "just" took it) and call find_journey_times again for the same journey and day to offer new complete schedules.',
+};
+
+/**
+ * Book an offered journey (Sam, 25 Nov 2026 — option A): room steps go into
+ * Mindbody now, as unpaid, so nobody on the website can take them while the
+ * guest pays; a therapist step stays pay-first (booked only after payment, so
+ * no "No Show" in a therapist's agenda). One Stripe link for the journey
+ * price. Any step that fails undoes the others: before payment a journey is
+ * all or nothing.
+ */
+async function toolBookJourney(from, { itinerary_id, client_name, client_email, client_phone }) {
+  const conv = conversationService.get(from) || {};
+  const offered = [...(conv.offeredJourneys || [])].reverse().find(o => o.id === itinerary_id);
+  const notOffered = {
+    error: 'journey_not_offered',
+    message: 'This schedule was not offered (or its time has passed). Call find_journey_times and only book an itinerary id it returned — never build one yourself.',
+  };
+  if (!offered) return notOffered;
+  if (new Date(offered.steps[0].dateTime).getTime() <= Date.now()) return notOffered;
+  const journey = journeysCfg.getJourney(offered.journeyId, offered.variant, { oxygen: offered.oxygen });
+  if (!journey) return { error: 'journey_not_available', message: 'This journey is not offered (any more). Tell the customer kindly and offer the separate treatments instead.' };
+  const steps = offered.steps;
+  const therapistSteps = steps.filter(s => payFirstCfg.isPayFirst(s.sessionTypeId));
+  if (therapistSteps.length && isWebSession(from)) {
+    return {
+      error: 'whatsapp_only',
+      message: 'This journey includes a massage, which is paid online before it is booked — that works through our WhatsApp assistant or on renessence.com/booking, not in this chat. Point the customer there.',
+    };
+  }
+  if (!confirmedRecently(from)) return CONFIRMATION_REQUIRED;
+
+  const stored = await storedContact(from);
+  const guest = await resolveBookingGuest(from, { client_name, client_email, client_phone, tool: 'book_journey', stored });
+  if (guest.refusal) return guest.refusal;
+  const client = guest.client;
+  // The whole tap is spent on this journey.
+  conversationService.update(from, { bookingConfirmUsed: true, bookingsUnderConfirm: MAX_BOOKINGS_PER_CONFIRM });
+
+  const lang = conv.lang || 'en';
+  const customerName = client_name || `${client.FirstName || ''} ${client.LastName || ''}`.trim() || null;
+  const customerEmail = guest.email || guest.profileEmail || guest.storedEmail || conv.customerEmail || null;
+  const shares = journeyShares(journey.priceCents, steps);
+  const journeyRowId = await db.insertJourneyBooking({ phone: from, customerName, journeyId: journey.id, variant: journey.variant, priceCents: journey.priceCents, steps, lang });
+  if (!journeyRowId) {
+    return { error: 'booking_temporarily_unavailable', message: 'Our booking system could not be reached just now. Apologise and ask the customer to try again in a few minutes. Nothing was booked.' };
+  }
+  const note = `📱 WhatsApp Bot — journey ${journey.name}, UNPAID (one payment for the whole journey)`;
+  const fail = async (failedStep, rollback) => {
+    if (failedStep) recordFailedSlot(from, failedStep.sessionTypeId, failedStep.dateTime);
+    await rollback();
+    await db.updateJourneyIfStatus(journeyRowId, ['booking_rooms'], { status: 'failed', cancelledAt: new Date().toISOString(), cancelReason: 'journey_rollback' });
+    return JOURNEY_SLOT_UNAVAILABLE;
+  };
+  const booked = []; // { rowId, appointmentId }
+  let payRowId = null;
+  const rollback = async () => {
+    for (const b of booked) {
+      try { await mindbodyService.cancelAppointment(b.appointmentId); } catch (err) {
+        db.logError('journey_rollback_failed', `Could not cancel appointment ${b.appointmentId} while undoing journey ${journeyRowId} — CHECK MINDBODY.`, '', JSON.stringify({ phone: from, error: err.message }));
+      }
+      if (b.rowId) await db.updateBookingEvent(b.rowId, { status: 'cancelled', cancelledAt: new Date().toISOString(), cancelReason: 'journey_rollback' });
+    }
+    if (payRowId) await db.updateBookingEventIfStatus(payRowId, ['awaiting_payment'], { status: 'expired', cancelledAt: new Date().toISOString(), cancelReason: 'journey_rollback' });
+  };
+
+  // The therapist step first: it needs no Mindbody write, so a taken massage
+  // stops the journey before any room is booked.
+  for (const step of therapistSteps) {
+    if (!(new Date(step.dateTime).getTime() >= Date.now() + payFirstCfg.PAY_FIRST_BOOK_LEAD_MINUTES * 60000)) return fail(step, rollback);
+    let candidates;
+    try {
+      candidates = await mindbodyService.findAvailableStaffForTime(step.sessionTypeId, step.dateTime, null, { throwOnError: true });
+    } catch (_) {
+      await rollback();
+      await db.updateJourneyIfStatus(journeyRowId, ['booking_rooms'], { status: 'failed', cancelReason: 'mindbody_unreachable' });
+      return { error: 'booking_temporarily_unavailable', message: 'Our booking system could not be checked just now. Apologise and ask the customer to try again in a few minutes. Nothing was booked or charged.' };
+    }
+    const occupancy = await payFirst.occupancyFor(step.dateTime);
+    const holds = occupancy === null ? [] : await db.getActivePayFirstHolds(from);
+    let pick = { ok: false };
+    let staffId = 0;
+    // A therapist the guest asked for is the only one; otherwise any free one.
+    if (step.staffRequested && !candidates.map(Number).includes(Number(step.staffId))) {
+      recordFailedSlot(from, step.sessionTypeId, step.dateTime);
+      await rollback();
+      await db.updateJourneyIfStatus(journeyRowId, ['booking_rooms'], { status: 'failed', cancelReason: 'therapist_unavailable' });
+      return { error: 'therapist_unavailable', message: 'The therapist the customer asked for is no longer free at this time, so NOTHING was booked or charged. Apologise and call find_journey_times again (with the same therapist_id for other times, or without it for any therapist).' };
+    }
+    const tryStaff = step.staffRequested ? [Number(step.staffId)] : [Number(step.staffId), ...candidates.map(Number)];
+    for (const c of tryStaff.filter((v, i, a) => v && a.indexOf(v) === i && candidates.map(Number).includes(v))) {
+      pick = payFirst.pickRoom({ sessionTypeId: step.sessionTypeId, startDateTime: step.dateTime, staffId: c, occupancy, holds });
+      if (pick.ok) { staffId = c; break; }
+    }
+    if (occupancy === null || !pick.ok) return fail(step, rollback);
+    const serviceName = payFirstCfg.PAY_FIRST_SERVICE_NAMES[step.sessionTypeId] || getServiceName(step.sessionTypeId);
+    const share = shares[steps.indexOf(step)];
+    payRowId = await db.insertPayFirstRow({
+      phone: from, customerName, sessionTypeId: step.sessionTypeId, serviceName, staffName: null, amountCents: share,
+      appointmentDate: step.dateTime, journeyBookingId: journeyRowId,
+      payFirst: {
+        clientId: client.Id, sessionTypeId: step.sessionTypeId, startDateTime: step.dateTime, staffId, staffName: null,
+        staffRequested: !!step.staffRequested, roomId: pick.roomId || null, notes: note.replace('UNPAID', 'PAID online'), forNote: null,
+        lang, customerEmail, customerName, serviceName, amountCents: share, attempts: 0, journeyBookingId: journeyRowId,
+      },
+    });
+    if (!payRowId) return fail(null, rollback);
+  }
+
+  for (const [i, step] of steps.entries()) {
+    if (payFirstCfg.isPayFirst(step.sessionTypeId)) continue;
+    let appointment = null;
+    try {
+      appointment = await mindbodyService.addAppointment({ clientId: client.Id, sessionTypeId: step.sessionTypeId, staffId: step.staffId || 0, startDateTime: step.dateTime, notes: note });
+    } catch (err) {
+      if (err.code === 'BOOKING_OUTCOME_UNKNOWN') appointment = await settleUnknownBooking(from, client.Id, step.sessionTypeId, step.dateTime, step.staffId, err);
+      else logger.warn(`book_journey: ${step.label} at ${step.dateTime} failed:`, err.message);
+    }
+    if (!appointment?.Id) return fail(step, rollback);
+    const rowId = await db.logBookingEvent({
+      phone: from, customerName, sessionTypeId: step.sessionTypeId, serviceName: getServiceName(step.sessionTypeId) || step.label,
+      status: 'pending', amountCents: shares[i], appointmentDate: step.dateTime, mindbodyAppointmentId: appointment.Id, journeyBookingId: journeyRowId,
+    });
+    booked.push({ rowId, appointmentId: appointment.Id });
+    if (!rowId) return fail(null, rollback);
+  }
+
+  let checkout;
+  try {
+    checkout = await paymentService.createJourneyCheckout({
+      journeyBookingId: journeyRowId, amountCents: journey.priceCents, journeyName: journey.name,
+      description: journeyScheduleLine(steps), from, customerEmail,
+    });
+  } catch (err) {
+    logger.error('book_journey: Stripe checkout failed:', err.message);
+    await rollback();
+    await db.updateJourneyIfStatus(journeyRowId, ['booking_rooms'], { status: 'failed', cancelReason: 'checkout_failed' });
+    return { error: 'payment_link_failed', message: 'The payment link could not be created, so nothing was booked or charged. Apologise and ask the customer to try again in a few minutes.' };
+  }
+  if (payRowId) await db.updateBookingEventIfStatus(payRowId, ['awaiting_payment'], { stripeSessionId: checkout.sessionId });
+  await db.updateJourneyIfStatus(journeyRowId, ['booking_rooms'], { status: 'awaiting_payment', stripeSessionId: checkout.sessionId });
+
+  conversationService.set(from, {
+    customerEmail,
+    customerName,
+    offeredJourneys: (conversationService.get(from)?.offeredJourneys || []).filter(o => o.id !== itinerary_id),
+    journeyAppointmentIds: [...(conversationService.get(from)?.journeyAppointmentIds || []), ...booked.map(b => String(b.appointmentId))].slice(-30),
+    payFirstLinkPending: { url: checkout.paymentUrl, text: journeyLinkMessage(journey, steps, lang), ctaLabel: payFirst.T.linkCta(lang), journeyId: journeyRowId },
+  });
+  persistGuardState(from);
+
+  return {
+    success: true,
+    journey_booking_id: journeyRowId,
+    name: journey.name,
+    price: eurLabel(journey.priceCents),
+    steps: steps.map(s => ({ label: s.label, time: String(s.dateTime).slice(11, 16) })),
+    date_label: dayLabel(steps[0].dateTime, lang),
+    requiresPayment: true,
+    link_valid_minutes: 30,
+    ...(isWebSession(from) ? { paymentUrl: checkout.paymentUrl } : {}),
+    message: isWebSession(from)
+      ? 'The journey is reserved until it is paid (30 minutes). Send the paymentUrl EXACTLY as a link with the schedule and the total; say it is confirmed once paid. Do NOT say it is fully booked yet.'
+      : 'The journey is reserved until it is paid (30 minutes). Respond with ui_type "cta_button" — the server sends the payment message with the exact link (your text is replaced). Do NOT say it is fully booked yet.',
+  };
+}
+
 function persistGuardState(from) {
   if (String(from).startsWith('web_')) return;
   const conv = conversationService.get(from);
@@ -625,6 +926,7 @@ function persistGuardState(from) {
   try {
     const pending = db.saveConversationState?.(from, {
       offeredSlots: (conv.offeredSlots || []).slice(-400),
+      offeredJourneys: (conv.offeredJourneys || []).slice(-50),
       lang: conv.lang || 'en',
     });
     pending?.catch?.(() => {});
@@ -2925,6 +3227,8 @@ function ownedAppointmentIds(from) {
   for (const b of conv.pendingBookings || []) {
     if (b?.appointment_id != null) ids.add(String(b.appointment_id));
   }
+  // Journey treatments booked in this chat (they never enter the cart).
+  for (const id of conv.journeyAppointmentIds || []) ids.add(String(id));
   return ids;
 }
 
@@ -2987,7 +3291,20 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
   const dateNote = dateCheckNote(date_time, { lone: 'none' });
   logDateCheck(from, customerName, dateNote);
 
-  for (const id of allowedIds) {
+  // A journey is cancelled as a whole: one step's id brings every step of
+  // THIS sender's journey (owned ids only, checked above). The 24-hour rule
+  // stays per treatment (team, 1 Dec 2026: each is booked on its own), and
+  // finance gets ONE refund request per journey for the treatments still more
+  // than 24 hours away.
+  const jx = await journeyService.expandCancellation(allowedIds, from);
+  const cancelIds = jx.appointmentIds;
+  // Close the journey (and its payment link) BEFORE releasing anything in
+  // Mindbody: a payment landing in between then hits the paid-after-release
+  // alarm instead of confirming times that were just cancelled (review).
+  if (jx.journeys.length) await journeyService.closeAfterCancel(jx.journeys);
+  const journeyRefunds = new Map(); // journey id → { journey, cents, names }
+
+  for (const id of cancelIds) {
     try {
       // Look up booking details from DB before cancelling (needed for refund email).
       // "The query FAILED" and "no paid row exists" are different answers: the
@@ -3027,7 +3344,8 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
       // Mindbody's own cancel reply, else the model's flag (state gone after
       // a restart or the 30-minute TTL, and no start in the reply).
       const known = conversationService.get(from)?.knownAppointments?.[String(id)] || null;
-      const start = msUntilStart(known?.dateTime) !== null ? known.dateTime : cancelledApt?.StartDateTime;
+      const journey = jx.journeyFor(id);
+      const start = (journey && jx.startFor(id)) || (msUntilStart(known?.dateTime) !== null ? known.dateTime : cancelledApt?.StartDateTime);
       // Started 12 hours ago or more: it took place or was missed. That is not
       // "inside 24 hours", but it is never a free cancellation either — found
       // in review of this fix: get_appointments no longer calls such an
@@ -3096,6 +3414,16 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
 
         // If paid, not a reschedule, and outside 24h → notify finance team for refund
         // Within 24h or after the start: no refund per policy (full amount charged)
+        if (journey && bookingRow) {
+          // Collected per journey; one refund request goes out after the loop.
+          if (!is_reschedule && !chargedInFull) {
+            const acc = journeyRefunds.get(journey.id) || { journey, cents: 0, names: [] };
+            acc.cents += Number(bookingRow.amount_cents) || 0;
+            acc.names.push(jx.startFor(id) ? `${bookingRow.service_name} ${String(jx.startFor(id)).slice(11, 16)}` : bookingRow.service_name);
+            journeyRefunds.set(journey.id, acc);
+          }
+          bookingRow = null;
+        }
         if (bookingRow && !is_reschedule && !chargedInFull) {
           // The refund NOTIFICATION comes before the refund PROMISE: the email
           // is the only thing that makes the promise true, and it must not be
@@ -3145,6 +3473,29 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
       message: `⚠️ AUTOMATIC CANCELLATION FAILED — please cancel this in Mindbody by hand so the slot is freed. Appointment ID(s): ${failed.join(', ')}. Treatment: ${service_name || 'unknown'} on ${date_time || 'unknown'}. The bot did NOT tell the customer it was cancelled; it said the team would take care of it.`,
       ...(dateNote ? { dateNote } : {}),
     }).catch(err => logger.error('Failed-cancel escalation email error:', err.message));
+  }
+
+  for (const { journey, cents, names } of journeyRefunds.values()) {
+    const label = `${journeyService.journeyName(journey)} journey: ${names.join(', ')}`;
+    teamReasons.push(`Refund to process: ${label}`);
+    try {
+      await emailService.sendRefundNotificationEmail({
+        customerName: journey.customer_name || customerName,
+        customerPhone: from,
+        serviceName: label,
+        dateTime: journey.steps?.[0]?.dateTime,
+        amountCents: cents,
+      });
+    } catch (mailErr) {
+      db.logError('refund_notification_failed', `Refund owed to ${from} for ${label} (€${cents / 100}) — the finance notification email FAILED: ${mailErr.message}. MANUAL REVIEW: process the refund.`, '', JSON.stringify({ journeyId: journey.id }));
+    }
+    const lang = conversationService.get(from)?.lang || 'en';
+    await whatsappService.sendText(
+      from,
+      lang === 'nl'
+        ? 'Bedankt voor je geduld! Ons team verwerkt je terugbetaling binnen 7 werkdagen. Je ziet het bedrag binnenkort terug op je oorspronkelijke betaalmethode.'
+        : 'Thanks for your patience! Our team will take care of your refund within 7 business days, you\'ll see it back on your original payment method shortly after.'
+    ).catch(err => logger.error('Journey refund message failed:', err.message));
   }
 
   if (teamReasons.length > 0) db.markConversationEscalated(from, teamReasons.join(' · '));
@@ -3641,8 +3992,9 @@ async function executeRespond(from, args, opts = {}) {
     // Only a link whose row is still open may go out. Rows are never deleted:
     // an unreadable row (DB hiccup) still gets its link — every close in this
     // turn already cleared the pending link itself.
-    let row = await db.getBookingEventById(pendingLink.rowId).catch(() => null);
-    if (!row) row = await db.getBookingEventById(pendingLink.rowId).catch(() => null);
+    const read = (id) => (pendingLink.journeyId ? db.getJourneyBooking(pendingLink.journeyId) : db.getBookingEventById(id));
+    let row = await read(pendingLink.rowId).catch(() => null);
+    if (!row) row = await read(pendingLink.rowId).catch(() => null);
     if (!row || row.status === 'awaiting_payment') {
       conversationService.update(from, { payFirstLinkSentAt: Date.now() });
       await payFirst.sendGuestMessage(from, pendingLink.text, { ctaLabel: pendingLink.ctaLabel, ctaUrl: pendingLink.url });
@@ -3814,6 +4166,8 @@ async function executeRespond(from, args, opts = {}) {
 
 module.exports = {
   firstNameOf,
+  toolFindJourneyTimes,
+  toolBookJourney,
   sameGuestName,
   toolCheckAvailability,
   toolLookupClient,
