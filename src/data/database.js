@@ -1999,6 +1999,21 @@ async function getJourneyByAppointmentId(aptId) {
   }
 }
 
+/** This guest's journeys that are not settled yet (holding times, unpaid). [] on error. */
+async function getOpenJourneysForPhone(phone) {
+  try {
+    const r = await pool.query(
+      `SELECT * FROM journey_bookings WHERE phone = $1 AND status IN ('booking_rooms', 'awaiting_payment', 'paying')
+        AND created_at > NOW() - INTERVAL '24 hours'`,
+      [phone]
+    );
+    return r.rows || [];
+  } catch (err) {
+    logger.error('DB getOpenJourneysForPhone error:', err.message);
+    return null;
+  }
+}
+
 /** Unpaid (or stuck mid-payment) journeys older than `minutes`, younger than a day. */
 async function getStaleJourneys(minutes) {
   try {
@@ -2019,7 +2034,7 @@ async function getStaleJourneys(minutes) {
 
 module.exports = {
   insertJourneyBooking, getJourneyBooking, getJourneyBySession, updateJourneyIfStatus,
-  getJourneyStepRows, getJourneyByAppointmentId, getStaleJourneys,
+  getJourneyStepRows, getJourneyByAppointmentId, getStaleJourneys, getOpenJourneysForPhone,
   insertPayFirstRow, mergePayFirst, getPayFirstRowsForPhone, getActivePayFirstHolds, getPayFirstRowBySession,
   claimPayFirst, getPayFirstRowsForSweep, getBookingEventByPaymentIntent,
   flagQueueFailure, clearQueueFailure, QUEUE_FAIL_REASON,

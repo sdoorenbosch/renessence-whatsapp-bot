@@ -780,6 +780,16 @@ async function toolBookJourney(from, { itinerary_id, client_name, client_email, 
     };
   }
   if (!confirmedRecently(from)) return CONFIRMATION_REQUIRED;
+  // One unpaid journey per guest: every journey holds rooms in Mindbody until
+  // it is paid, so repeated Confirm taps could otherwise block the agenda
+  // (security review, Dec 2026). A DB error refuses too — fail closed.
+  const open = await db.getOpenJourneysForPhone(from);
+  if (open === null || open.length > 0) {
+    return {
+      error: 'journey_already_open',
+      message: 'This customer already has a journey waiting for payment (or it could not be checked). Do NOT book another one: tell them to complete that payment first (the link is still valid for up to 30 minutes), or wait until it expires to choose another journey. For a second journey at the same time, offer the team (request_human_handoff).',
+    };
+  }
 
   const stored = await storedContact(from);
   const guest = await resolveBookingGuest(from, { client_name, client_email, client_phone, tool: 'book_journey', stored });

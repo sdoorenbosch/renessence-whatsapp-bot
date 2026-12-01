@@ -87,3 +87,4 @@ const db = {
 };
 
 module.exports = db;
+db.getOpenJourneysForPhone = jest.fn(async (phone) => [...journeys.values()].filter(j => j.phone === phone && ['booking_rooms', 'awaiting_payment', 'paying'].includes(j.status)).map(copy));

@@ -27,3 +27,4 @@ Nieuwe agent-tools find_journey_times en book_journey, journey.service (Stripe p
 - [D9] book_journey boekt alleen een schema dat de server zelf heeft aangeboden, en alleen na een echte Confirm-tik.
 - [B4] annuleren van een journey breidt alleen uit naar stappen van de eigen journey van de afzender, na de bestaande eigendomscheck.
 - [E10] journey-betalingen worden alleen verwerkt na de Stripe-signaturecheck; de journey wordt gevonden via de eigen sessie-id in de database.
+- [E11/D9] gefixt na de automatische review: per gast maximaal één onbetaalde journey tegelijk (elke journey houdt kamers vast tot betaling); bij een DB-fout wordt geweigerd (tests/journey-booking.test.js).

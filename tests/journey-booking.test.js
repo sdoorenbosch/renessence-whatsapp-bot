@@ -185,3 +185,15 @@ test('the payment message shows the price with cents', async () => {
   await tools.toolBookJourney(PHONE, ARGS(RADIANCE.id));
   expect(conversations.get(PHONE).payFirstLinkPending.text).toMatch(/€202\.50/);
 });
+
+test('one open (unpaid) journey per guest: a second is refused before anything is held', async () => {
+  offeredAndConfirmed(DEEP_SHORT);
+  const first = await tools.toolBookJourney(PHONE, ARGS(DEEP_SHORT.id));
+  expect(first.success).toBe(true);
+  jest.clearAllMocks();
+  offeredAndConfirmed({ ...RADIANCE });
+  const second = await tools.toolBookJourney(PHONE, ARGS(RADIANCE.id));
+  expect(second.error).toBe('journey_already_open');
+  expect(db.insertJourneyBooking).not.toHaveBeenCalled();
+  expect(mindbody.addAppointment).not.toHaveBeenCalled();
+});
