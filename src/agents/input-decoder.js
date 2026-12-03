@@ -31,6 +31,20 @@ function decodeInput(buttonReply, listReply) {
     return `${title} [slot: dateTime=${dateTime} staffId=${staffId} sessionTypeId=${sessionTypeId}]`;
   }
 
+  // Journeys: the menu row, a journey choice (journey_<id>_<variant>) and a
+  // complete schedule from find_journey_times (jrn_1000_1050_1140).
+  if (id === 'svc_journeys') return `${title || 'Combination treatments'} [show the combination treatments list]`;
+  // The choice after every treatment pick: just this treatment, or a combination.
+  if (id === 'combi_more') return `${title || 'Yes'} [show the combination treatments list]`;
+  if (id === 'combi_skip') return `${title || 'No, continue'} [just this treatment: continue its normal booking flow]`;
+  if (id.startsWith('journey_')) {
+    const rest = id.slice(8);
+    const cut = rest.lastIndexOf('_');
+    // Sam's test, 3 Dec 2026: the bot searched today without asking the day.
+    return `${title} [journey_id=${rest.slice(0, cut)} variant=${rest.slice(cut + 1)}; next: lying/seated if it starts with Oxygen, then ASK THE DAY (Today / Other date buttons) — do not call find_journey_times before the customer named a day]`;
+  }
+  if (id.startsWith('jrn_')) return `${title} [itinerary_id=${id}]`;
+
   // Service / sub-option selection (svc_finn, svc_87, svc_ir, svc_oxy30, etc.)
   if (id.startsWith('svc_')) {
     const entry = _catalog.byGroupId[id];

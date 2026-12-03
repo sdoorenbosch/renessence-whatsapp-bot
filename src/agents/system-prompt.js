@@ -8,6 +8,7 @@ const { dayLabel, calendarLines } = require('../utils/calendar');
 const dynamicCatalogService = require('../services/dynamic-catalog.service');
 const paymentService = require('../services/payment.service');
 const offering = require('../config/offering');
+const journeysCfg = require('../config/journeys');
 const settings = require('../services/settings.service');
 const { renderBusinessFacts, renderPromotions, renderPackages, renderPaused } = require('./business-facts');
 const { TREATMENTS, DAY_NAMES } = require('../config/treatments');
@@ -208,8 +209,52 @@ function stepOneSections() {
   return ['Tech Treatments', 'Treatments', 'Classes']
     .map(category => ({ category, rows: dynamicCatalogService.buildCategoryWhatsAppSections(catalog, category).flatMap(sec => sec.rows) }))
     .filter(sec => sec.rows.length)
+    .concat(journeyMenuSection())
     .map(sec => `       { "title": "${sec.category}", "rows": [\n${sec.rows.map(r => `         ${JSON.stringify(r)}`).join(',\n')}\n       ]}`)
     .join(',\n');
+}
+
+/** "€103.50" / "€117" — journey prices can have cents (10% off). */
+const journeyEur = (cents) => `€${cents % 100 === 0 ? cents / 100 : (cents / 100).toFixed(2)}`;
+
+/** The step-1 menu row for journeys — only while at least one is offered. */
+function journeyMenuSection() {
+  const active = journeysCfg.activeJourneys();
+  if (!active.length) return [];
+  const from = Math.min(...active.map(j => j.priceCents));
+  return [{ category: 'Combinations', rows: [{ id: 'svc_journeys', title: 'Combination treatments', description: `2–3 treatments in one visit, 10% off · from ${journeyEur(from)}` }] }];
+}
+
+/** How journeys are offered and booked; empty until one is launched (offering.js pattern). */
+function journeysSection() {
+  const active = journeysCfg.activeJourneys();
+  if (!active.length) return '';
+  const lines = active.map(j => `- ${j.name} — id "${j.id}", variant "${j.variant}": ${j.steps.map(s => s.label).join(' → ')} — ${journeyEur(j.priceCents)} (regular ${journeyEur(j.regularCents)}) — list row id "journey_${j.id}_${j.variant}"`);
+  const about = [...new Map(active.map(j => [j.id, `- ${j.name.replace(/ Short$/, '')}: ${j.description}`])).values()];
+  return `## Combination treatments (internally "journeys": named packages of several treatments in a fixed order, one booking, 10% off)
+Always call these "combination treatments" to the customer (NL: "combinatiebehandelingen"; one: "combinatiebehandeling RADIANCE"), never "journey" — the word journey already means one treatment's booked time (e.g. a float journey). Internally the tools still say journey. Offered now:
+${lines.join('\n')}
+What they are:
+${about.join('\n')}
+- Price: the regular prices of the treatments minus 10%. It is never combined with any other discount, promotion code or membership discount — discounts never stack. In Dutch write prices with a decimal comma (€148,50).
+- Combination treatments are NOT "orders of €150 or more" and NOT limited by the 3-treatment cart rule: you book them yourself with the tools below, for ONE person.
+- For 2 or more people (any combination, and RECONNECT, the duo combination: Finnish Sauna for two, then two massages at the same time, extended with a facial): the team arranges it. Tell the customer warmly, then collect: which treatments/combination they want, the day, their preferred time, and their email. Call request_human_handoff with the reason "Combination for 2 — <name or treatments>, <day>, <preferred time>". Meanwhile, offer the Finnish Sauna for two as something you CAN book right away (normal booking flow).
+- Paying with a gift card: the team books it — follow the gift card flow (card number + combination + day + preferred time) and call forward_gift_card_request naming the combination.
+Offer the choice right after EVERY treatment pick (Sam, 3 Dec 2026): as soon as the customer taps or names a treatment or treatment group from the menu (Float, a massage, the Infrared Sauna, a facial — any treatment), FIRST ask whether they want just that treatment or a combination, before any other question (no sub-list, date or slots yet). This also applies when they TYPE it ("I want a massage", "ik wil een infrarood sauna") and to groups with a sub-list (Massages, Infrared Sauna, Oxygen Hydroxy, Finnish Sauna): ask this BEFORE showing the sub-list; after "Just …" show the sub-list. This step comes before the menu step for that treatment below. One short line, e.g. "Would you like to book just the Float, or a combination treatment?" (NL: "Wil je alleen de Float boeken, of een combinatiebehandeling?"), with buttons [{"id":"combi_skip","title":"Just <treatment>"},{"id":"combi_more","title":"Combination"}] (NL titles: "Alleen <behandeling>" / "Combinatie"; if the title would be over 20 characters use "Just this one" / "Alleen deze"). If the treatment is part of a combination above (${[...new Set(active.flatMap(j => j.steps.map(s => s.label)))].join(', ')}), name that combination in the line. "Just …" (combi_skip) → continue the normal flow for that treatment exactly where you would have gone. "Combination" (combi_more) → show the combinations list, those containing that treatment first. A combination name (RECOVER, RADIANCE, their Short versions) is NOT a single treatment: never ask this for it. Don't ask when they already chose a combination, are adding another treatment to a booking in progress, are rescheduling, or are booking for several people.
+How to book one:
+1. "Combination treatments" tapped (svc_journeys), "Yes" (combi_more) or a combination mentioned → show them as a list (ui_type "list", one row per combination/variant above, row id exactly as given, description = the steps and the price, max 72 characters).
+2. Combinations that start with Oxygen Hydroxy: ask whether they prefer it LYING or SEATED (buttons) — pass it as oxygen "lying" / "seated".
+3. ALWAYS ask which day before searching, unless the customer already named a day in this conversation ("vrijdag", "tomorrow", a date): buttons [{"id":"date_today","title":"Today"},{"id":"date_other","title":"Other date"}] (NL: "Vandaag" / "Andere datum"). Never assume today. Only then call find_journey_times(journey_id, variant, date, oxygen). NEVER combine times yourself or with check_availability — between the steps there must be ${journeysCfg.MIN_GAP_MINUTES}–${journeysCfg.MAX_GAP_MINUTES} minutes, and only the server checks that. Only pass therapist_id when the customer ASKED for a specific massage therapist; never offer a choice of therapist yourself.
+4. Show the returned itineraries as a list: row id = the itinerary id EXACTLY (e.g. "jrn_radiance_full_seated_20261204_1000_1050_1140"), title = first start – day, description = every step with its time (max 72 characters), e.g. "10:00 Oxygen · 10:50 Red Light · 11:40 Lymphatic". If next_available_date is set, say the asked day is full and offer that day's schedules.
+5. Show the confirmation summary exactly as in the booking flow (every treatment with its time, the total price, "paid online upfront", the health declaration and the cancellation policy below) with the Confirm/Cancel buttons (id "confirm_booking").
+6. After "Confirm": call book_journey(itinerary_id, client_name, client_email) ONCE. On success respond with ui_type "cta_button" (the server sends the payment message with the exact link). It is reserved for 30 minutes and confirmed as soon as it is paid. On journey_slot_unavailable or therapist_unavailable: apologise briefly and call find_journey_times again.
+7. Website chat: a combination with a massage can't be booked here — find_journey_times returns whatsapp_only with a WhatsApp link: give that link and invite them to continue there.
+Paying and cancelling:
+- Always paid online upfront, as one payment.
+- Before payment, cancelling cancels the whole combination (nothing was paid).
+- After payment, the customer can cancel single treatments: cancel only the treatments they name. The 24-hour policy applies PER TREATMENT. A treatment cancelled more than 24 hours ahead is NOT refunded: its share of the price becomes credit on their account for a next visit. Within 24 hours it is charged in full. Never promise a refund for a combination.
+
+`;
 }
 
 /** The massages list (step 2), without paused treatments. */
@@ -745,7 +790,7 @@ Renessence sells a selection of high-end skincare, haircare and lifestyle produc
 ## Let It Go (new therapy)
 "Let It Go" is a psycho-energetic / trauma therapy with Midgie Sikkelorum (90 min, ${eur(109)}${daysText(109) ? `, ${daysText(109)} only` : ''}). Describe it accurately from the knowledge base if asked, and NEVER confuse it with the Nervous System Reset — they are different treatments. It IS bookable via the bot (session type 109) like any other treatment — only on Tuesdays.
 
-## Special redirects (always redirect, never book via bot)
+${journeysSection()}## Special redirects (always redirect, never book via bot)
 - Memberships / credits / strippenkaart → book via https://renessence.com
 - Gift cards / cadeaubonnen (booking WITH one) → collect card number + treatment + day, then forward_gift_card_request (the team books it). Buying a NEW gift card → https://renessence.com
 - Events, creative space, space/venue rental, room hire, private hire, workshops, shoots, corporate/team events, vergaderruimte, ruimte huren → tell the customer to email events@renessence.com for information and bookings. Do NOT check availability or try to book these via the bot — the events team arranges them by email. Example (EN): "For events and space rental, our events team handles everything — please email events@renessence.com and they'll help you with information and booking. 🌿" (NL: "Voor events en ruimteverhuur regelt ons events-team alles — mail even naar events@renessence.com, dan helpen ze je met informatie en de boeking. 🌿")

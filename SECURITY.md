@@ -1,5 +1,5 @@
 # Veiligheid
-Laatste check: 2026-11-25, commit 428dc50, scope repo
+Laatste check: 2026-12-03, scope diff (journeys, teambesluiten 3 dec) op basis van de repo-check van 2026-11-25 (commit 428dc50)
 
 | Cat | Status | Open |
 |---|---|---|
@@ -19,3 +19,22 @@ Laatste check: 2026-11-25, commit 428dc50, scope repo
 - [D3] `innerHTML` in `public/widget.js`: alle dynamische tekst gaat door `escHtml`/`escAttr`.
 - [D7] Regexen in `src/agents/reply-guards.js` draaien op modeloutput van beperkte lengte, niet op vrije gebruikersinvoer.
 - [E3] `trust proxy` staat op 1 hop: de app draait achter precies een eigen reverse proxy.
+
+## Diff-check journeys (2026-12-01)
+Nieuwe agent-tools find_journey_times en book_journey, journey.service (Stripe paid/expired), tabel journey_bookings.
+- [D1] gefixt: `updateJourneyIfStatus` zet alleen kolommen uit een vaste lijst; een onbekende sleutel wordt geweigerd zonder query (tests/journey-expiry.test.js).
+- [D2/D9] gefixt: de datum van het model in find_journey_times moet een echte dag zijn, van vandaag tot 90 dagen vooruit; anders gaat er niets naar Mindbody (tests/find-journey-times.test.js).
+- [D9] book_journey boekt alleen een schema dat de server zelf heeft aangeboden, en alleen na een echte Confirm-tik.
+- [B4] annuleren van een journey breidt alleen uit naar stappen van de eigen journey van de afzender, na de bestaande eigendomscheck.
+- [E10] journey-betalingen worden alleen verwerkt na de Stripe-signaturecheck; de journey wordt gevonden via de eigen sessie-id in de database.
+- [E11/D9] gefixt na de automatische review: per gast maximaal één onbetaalde journey tegelijk (elke journey houdt kamers vast tot betaling); bij een DB-fout wordt geweigerd (tests/journey-booking.test.js).
+
+## Diff-check combinatiebehandelingen (2026-12-03)
+Annuleren per behandeling met tegoed, naam, upsell, 2 personen, live vanaf 15 december. Scanner: niets nieuws in de diff (alleen bekende punten E2/E3/E9/D3/D7 hierboven).
+- [B4] annuleren van een betaalde journey breidt niet meer uit: alleen de ids die de gast noemt, en die gaan nog steeds door de eigendomscheck.
+- [D9] het tegoedbedrag komt uit de betaalde rij in de database, nooit van het model; alleen behandelingen met status paid en meer dan 24 uur vooruit tellen.
+- [D3] de nieuwe tegoedmail aan het team escapet elke waarde (escapeHtml).
+- Mislukt de tegoedmail, dan komt er een review-melding (credit_request_failed), zodat het tegoed niet stil verdwijnt.
+- [B4/D9] gefixt na de automatische review: annuleren wordt geweigerd zolang de betaling van een journey verwerkt wordt (paying), en bij paid_unbooked/needs_review gaat het naar het team; zo kan status of tegoed niet uit de pas lopen (tests/journey-cancel.test.js).
+- 2026-12-03 diff-check keuzevraag (alleen deze / combinatie): alleen prompttekst en een knop-decode, geen nieuwe tools of data; scanner niets nieuws.
+- 2026-12-03 diff-check dag-vraag: find_journey_times zoekt pas als de gast zelf een dag noemde (regex op de eigen tekst van de gast, decoder-hints tellen niet mee); geen nieuwe data of routes.
