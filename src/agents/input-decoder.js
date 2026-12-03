@@ -40,7 +40,8 @@ function decodeInput(buttonReply, listReply) {
   if (id.startsWith('journey_')) {
     const rest = id.slice(8);
     const cut = rest.lastIndexOf('_');
-    return `${title} [journey_id=${rest.slice(0, cut)} variant=${rest.slice(cut + 1)}]`;
+    // Sam's test, 3 Dec 2026: the bot searched today without asking the day.
+    return `${title} [journey_id=${rest.slice(0, cut)} variant=${rest.slice(cut + 1)}; next: lying/seated if it starts with Oxygen, then ASK THE DAY (Today / Other date buttons) — do not call find_journey_times before the customer named a day]`;
   }
   if (id.startsWith('jrn_')) return `${title} [itinerary_id=${id}]`;
 

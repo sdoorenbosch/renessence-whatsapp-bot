@@ -654,6 +654,16 @@ function whatsAppLink() {
   return n ? `https://wa.me/${n}` : null;
 }
 
+// Did the customer name a day themselves? (Sam's test, 3 Dec 2026: asked
+// "RECOVER Short" and got today's times without being asked which day.) A
+// tap on Today/Other date counts; so does a weekday, month or date they typed.
+const DAY_WORDS = /\b(vandaag|today|morgen|tomorrow|overmorgen|maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekend|volgende week|next week|deze week|this week|januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|january|february|march|june|july|august|october)\b|\b\d{1,2}[/.-]\d{1,2}\b|\b\d{4}-\d{2}-\d{2}\b/i;
+function customerNamedDay(from) {
+  return conversationService.getMessages(from)
+    .filter(m => m.role === 'user' && typeof m.content === 'string')
+    .some(m => DAY_WORDS.test(m.content.replace(/\[[^\]]*\]/g, '')));
+}
+
 async function toolFindJourneyTimes(from, { journey_id, variant, date, oxygen, therapist_id }) {
   const journey = journeysCfg.getJourney(journey_id, variant, { oxygen });
   if (!journey) {
@@ -670,6 +680,9 @@ async function toolFindJourneyTimes(from, { journey_id, variant, date, oxygen, t
   }
   if (journey.needsOxygen && !journey.oxygen) {
     return { error: 'oxygen_choice_required', message: 'This journey starts with Hyperbaric Oxygen Hydroxy (30 min). Ask the customer whether they prefer it LYING or SEATED (buttons), then call find_journey_times again with oxygen "lying" or "seated".' };
+  }
+  if (!customerNamedDay(from)) {
+    return { error: 'ask_day_first', message: 'The customer has not said which day yet, so nothing was searched. Ask which day they would like, with buttons [{"id":"date_today","title":"Today"},{"id":"date_other","title":"Other date"}] (NL: "Vandaag" / "Andere datum"). Never assume today.' };
   }
   // The date comes from the model: a real day, not in the past, within the
   // booking horizon — anything else never reaches Mindbody.

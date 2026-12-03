@@ -52,6 +52,7 @@ beforeEach(() => {
   jest.setSystemTime(new Date('2026-11-30T08:00:00'));
   jest.clearAllMocks();
   conversations.clear(PHONE);
+  conversations.addMessage(PHONE, 'user', 'RECOVER op dinsdag graag');
 });
 afterEach(() => jest.useRealTimers());
 
@@ -157,6 +158,7 @@ describe('RADIANCE: Oxygen position, therapist on request, web chat', () => {
     expect(r.message).toMatch(/wa\.me\//);
     expect(mindbody.getBookableItems).not.toHaveBeenCalled();
     conversations.clear(WEB);
+    conversations.addMessage(WEB, 'user', 'Tomorrow please');
   });
 });
 
@@ -164,4 +166,30 @@ test.each([['not-a-date'], ['2026-11-29'], ['2027-06-01']])('a date the model in
   const r = await toolFindJourneyTimes(PHONE, { journey_id: 'recover', variant: 'short', date });
   expect(r.error).toBe('invalid_date');
   expect(mindbody.getBookableItems).not.toHaveBeenCalled();
+});
+
+describe("the customer names the day first (Sam's test, 3 Dec 2026)", () => {
+  test('no day named → nothing is searched, the bot asks the day', async () => {
+    conversations.clear(PHONE);
+    conversations.addMessage(PHONE, 'user', 'RECOVER Short [journey_id=recover variant=short]');
+    const r = await toolFindJourneyTimes(PHONE, { journey_id: 'recover', variant: 'short', date: DAY1 });
+    expect(r.error).toBe('ask_day_first');
+    expect(r.message).toMatch(/date_today/);
+    expect(mindbody.getBookableItems).not.toHaveBeenCalled();
+  });
+
+  test.each(['Vandaag', 'volgende vrijdag', 'on the 4/12', 'zaterdag 12 december'])('"%s" counts as a day', async (text) => {
+    conversations.clear(PHONE);
+    conversations.addMessage(PHONE, 'user', text);
+    availability({ [IR]: [win(DAY1, IR, '09:00', '10:00')], [FLOAT]: [win(DAY1, FLOAT, '10:00', '12:00')] });
+    const r = await toolFindJourneyTimes(PHONE, { journey_id: 'recover', variant: 'short', date: DAY1 });
+    expect(r.error).toBeUndefined();
+  });
+
+  test('a day word inside the decoder hint does not count', async () => {
+    conversations.clear(PHONE);
+    conversations.addMessage(PHONE, 'user', 'RECOVER [next: ASK THE DAY (Today / Other date buttons)]');
+    const r = await toolFindJourneyTimes(PHONE, { journey_id: 'recover', variant: 'short', date: DAY1 });
+    expect(r.error).toBe('ask_day_first');
+  });
 });

@@ -50,8 +50,8 @@ test('journeys section sits before ## Session', () => {
 });
 
 test('journey choice tap decodes to the journey and variant', () => {
-  expect(decodeInput({ id: 'journey_recover_full', title: 'RECOVER' })).toBe('RECOVER [journey_id=recover variant=full]');
-  expect(decodeInput({ id: 'journey_radiance_short', title: 'RADIANCE (short)' })).toBe('RADIANCE (short) [journey_id=radiance variant=short]');
+  expect(decodeInput({ id: 'journey_recover_full', title: 'RECOVER' })).toMatch(/^RECOVER \[journey_id=recover variant=full;.*ASK THE DAY/);
+  expect(decodeInput({ id: 'journey_radiance_short', title: 'RADIANCE (short)' })).toMatch(/^RADIANCE \(short\) \[journey_id=radiance variant=short;/);
 });
 
 test('itinerary tap decodes to its id', () => {
@@ -98,4 +98,10 @@ test('live from 15 December 2026, not before', () => {
   const cfg = jest.requireActual('../src/config/journeys');
   expect(cfg.activeJourneys(new Date('2026-12-14T23:30:00'))).toHaveLength(0);
   expect(cfg.activeJourneys(new Date('2026-12-15T00:30:00')).map(j => j.name)).toEqual(['RECOVER', 'RECOVER Short', 'RADIANCE', 'RADIANCE Short']);
+});
+
+test("the bot asks the day before searching (Sam's test, 3 Dec 2026)", () => {
+  const prompt = load('2026-01-01');
+  expect(prompt).toMatch(/ALWAYS ask which day before searching/);
+  expect(prompt).toMatch(/Never assume today/);
 });
