@@ -36,22 +36,22 @@ const JOURNEYS = [
   {
     id: 'recover', variant: 'full', name: 'RECOVER',
     steps: [OXYGEN, { sessionTypeId: 65, label: 'Infrared Sauna' }, { sessionTypeId: 58, label: 'Float' }],
-    launchFrom: null,
+    launchFrom: '2026-12-15',
   },
   {
     id: 'recover', variant: 'short', name: 'RECOVER Short',
     steps: [{ sessionTypeId: 65, label: 'Infrared Sauna' }, { sessionTypeId: 58, label: 'Float' }],
-    launchFrom: null,
+    launchFrom: '2026-12-15',
   },
   {
     id: 'radiance', variant: 'full', name: 'RADIANCE',
     steps: [OXYGEN, { sessionTypeId: 64, label: 'Red Light Therapy' }, { sessionTypeId: 37, label: 'Lymphatic Drainage' }],
-    launchFrom: null,
+    launchFrom: '2026-12-15',
   },
   {
     id: 'radiance', variant: 'short', name: 'RADIANCE Short',
     steps: [OXYGEN, { sessionTypeId: 64, label: 'Red Light Therapy' }, { sessionTypeId: 80, label: 'Hydrowave' }],
-    launchFrom: null,
+    launchFrom: '2026-12-15',
   },
 ];
 

@@ -24,13 +24,13 @@ const menuRows = (prompt) => {
 
 test('no active journey → no Journeys section and no menu row', () => {
   const prompt = load(null);
-  expect(prompt).not.toMatch(/## Journeys/);
+  expect(prompt).not.toMatch(/## Combination treatments/);
   expect(prompt).not.toMatch(/svc_journeys/);
 });
 
 test('active journeys → section and menu row, menu stays within 10 rows', () => {
   const prompt = load('2026-01-01');
-  expect(prompt).toMatch(/## Journeys/);
+  expect(prompt).toMatch(/## Combination treatments/);
   expect(prompt).toMatch(/find_journey_times/);
   expect(prompt).toMatch(/RECOVER — id "recover", variant "full".*€148\.50 \(regular €165\)/);
   expect(prompt).toMatch(/RADIANCE Short/);
@@ -46,7 +46,7 @@ test('active journeys → section and menu row, menu stays within 10 rows', () =
 
 test('journeys section sits before ## Session', () => {
   const prompt = load('2026-01-01');
-  expect(prompt.indexOf('## Journeys')).toBeLessThan(prompt.lastIndexOf('## Session'));
+  expect(prompt.indexOf('## Combination treatments')).toBeLessThan(prompt.lastIndexOf('## Session'));
 });
 
 test('journey choice tap decodes to the journey and variant', () => {
@@ -58,6 +58,42 @@ test('itinerary tap decodes to its id', () => {
   expect(decodeInput(null, { id: 'jrn_radiance_full_seated_20261204_1000_1050_1140', title: '10:00 – 12:40' })).toBe('10:00 – 12:40 [itinerary_id=jrn_radiance_full_seated_20261204_1000_1050_1140]');
 });
 
-test('the menu row tap asks for the journeys list', () => {
-  expect(decodeInput(null, { id: 'svc_journeys', title: 'Journeys' })).toMatch(/Journeys \[show the journeys list\]/);
+test('the menu row tap asks for the combinations list', () => {
+  expect(decodeInput(null, { id: 'svc_journeys', title: 'Combination treatments' })).toMatch(/\[show the combination treatments list\]/);
+});
+
+// Team meeting 3 Dec 2026.
+test('the bot calls them combination treatments, not journeys', () => {
+  const prompt = load('2026-01-01');
+  expect(prompt).toMatch(/combinatiebehandelingen/);
+  expect(prompt).toMatch(/never "journey"/);
+  expect(prompt).toMatch(/"title":"Combination treatments"|title: 'Combination treatments'|Combination treatments/);
+});
+
+test('single treatment → one suggestion with Yes / No, continue', () => {
+  const prompt = load('2026-01-01');
+  expect(prompt).toMatch(/combi_more/);
+  expect(prompt).toMatch(/Nee, ga door/);
+  expect(prompt).toMatch(/once per conversation/);
+  expect(decodeInput({ id: 'combi_more', title: 'Ja' })).toMatch(/show the combination treatments list/);
+  expect(decodeInput({ id: 'combi_skip', title: 'Nee, ga door' })).toMatch(/continue booking the single treatment/);
+});
+
+test('2 people: collect treatments and time for the team, offer the Finnish Sauna for two', () => {
+  const prompt = load('2026-01-01');
+  expect(prompt).toMatch(/preferred time/);
+  expect(prompt).toMatch(/Finnish Sauna for two as something you CAN book/);
+});
+
+test('paid combinations: cancel per treatment, credit instead of refund', () => {
+  const prompt = load('2026-01-01');
+  expect(prompt).toMatch(/cancel single treatments/);
+  expect(prompt).toMatch(/credit on their account/);
+  expect(prompt).toMatch(/Never promise a refund/);
+});
+
+test('live from 15 December 2026, not before', () => {
+  const cfg = jest.requireActual('../src/config/journeys');
+  expect(cfg.activeJourneys(new Date('2026-12-14T23:30:00'))).toHaveLength(0);
+  expect(cfg.activeJourneys(new Date('2026-12-15T00:30:00')).map(j => j.name)).toEqual(['RECOVER', 'RECOVER Short', 'RADIANCE', 'RADIANCE Short']);
 });

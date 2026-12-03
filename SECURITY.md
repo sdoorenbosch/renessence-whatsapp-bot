@@ -1,5 +1,5 @@
 # Veiligheid
-Laatste check: 2026-12-01, scope diff (journeys) op basis van de repo-check van 2026-11-25 (commit 428dc50)
+Laatste check: 2026-12-03, scope diff (journeys, teambesluiten 3 dec) op basis van de repo-check van 2026-11-25 (commit 428dc50)
 
 | Cat | Status | Open |
 |---|---|---|
@@ -28,3 +28,10 @@ Nieuwe agent-tools find_journey_times en book_journey, journey.service (Stripe p
 - [B4] annuleren van een journey breidt alleen uit naar stappen van de eigen journey van de afzender, na de bestaande eigendomscheck.
 - [E10] journey-betalingen worden alleen verwerkt na de Stripe-signaturecheck; de journey wordt gevonden via de eigen sessie-id in de database.
 - [E11/D9] gefixt na de automatische review: per gast maximaal één onbetaalde journey tegelijk (elke journey houdt kamers vast tot betaling); bij een DB-fout wordt geweigerd (tests/journey-booking.test.js).
+
+## Diff-check combinatiebehandelingen (2026-12-03)
+Annuleren per behandeling met tegoed, naam, upsell, 2 personen, live vanaf 15 december. Scanner: niets nieuws in de diff (alleen bekende punten E2/E3/E9/D3/D7 hierboven).
+- [B4] annuleren van een betaalde journey breidt niet meer uit: alleen de ids die de gast noemt, en die gaan nog steeds door de eigendomscheck.
+- [D9] het tegoedbedrag komt uit de betaalde rij in de database, nooit van het model; alleen behandelingen met status paid en meer dan 24 uur vooruit tellen.
+- [D3] de nieuwe tegoedmail aan het team escapet elke waarde (escapeHtml).
+- Mislukt de tegoedmail, dan komt er een review-melding (credit_request_failed), zodat het tegoed niet stil verdwijnt.

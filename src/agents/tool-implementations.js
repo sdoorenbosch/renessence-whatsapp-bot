@@ -642,7 +642,11 @@ function nextDayIso(day, n) {
  * offeredJourneys — book_journey books nothing else.
  */
 /** "€103.50" / "€148.50" / "€117" — journey prices can have cents now (10% off). */
-const eurLabel = (cents) => `€${Number(cents) % 100 === 0 ? Number(cents) / 100 : (Number(cents) / 100).toFixed(2)}`;
+// Dutch writes a decimal comma (€148,50), English a point.
+const eurLabel = (cents, lang = 'en') => {
+  const s = `€${Number(cents) % 100 === 0 ? Number(cents) / 100 : (Number(cents) / 100).toFixed(2)}`;
+  return lang === 'nl' ? s.replace('.', ',') : s;
+};
 
 /** Where a website visitor continues with what this chat can't book. */
 function whatsAppLink() {
@@ -741,10 +745,10 @@ function journeyScheduleLine(steps) {
 
 function journeyLinkMessage(journey, steps, lang) {
   const day = dayLabel(steps[0].dateTime, lang);
-  const price = eurLabel(journey.priceCents);
+  const price = eurLabel(journey.priceCents, lang);
   return lang === 'nl'
-    ? `Hier is de betaallink voor je ${journey.name} journey op ${day}:\n${journeyScheduleLine(steps)}\n\nTotaal ${price}, vooraf te betalen. De link is 30 minuten geldig; daarna geven we de tijden weer vrij.`
-    : `Here is the payment link for your ${journey.name} journey on ${day}:\n${journeyScheduleLine(steps)}\n\nTotal ${price}, paid upfront. The link is valid for 30 minutes; after that the times are released.`;
+    ? `Hier is de betaallink voor je combinatiebehandeling ${journey.name} op ${day}:\n${journeyScheduleLine(steps)}\n\nTotaal ${price}, vooraf te betalen. De link is 30 minuten geldig; daarna geven we de tijden weer vrij.`
+    : `Here is the payment link for your ${journey.name} combination on ${day}:\n${journeyScheduleLine(steps)}\n\nTotal ${price}, paid upfront. The link is valid for 30 minutes; after that the times are released.`;
 }
 
 const JOURNEY_SLOT_UNAVAILABLE = {
@@ -3301,18 +3305,19 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
   const dateNote = dateCheckNote(date_time, { lone: 'none' });
   logDateCheck(from, customerName, dateNote);
 
-  // A journey is cancelled as a whole: one step's id brings every step of
-  // THIS sender's journey (owned ids only, checked above). The 24-hour rule
-  // stays per treatment (team, 1 Dec 2026: each is booked on its own), and
-  // finance gets ONE refund request per journey for the treatments still more
-  // than 24 hours away.
+  // Journeys (combinations). Unpaid: cancelled as a whole — one step's id
+  // brings every step of THIS sender's journey (owned ids only, checked
+  // above). Paid: per treatment, only what the guest names (team meeting,
+  // 3 Dec 2026). The 24-hour rule is per treatment, and a paid treatment
+  // cancelled in time becomes CREDIT on the guest's account, not a refund:
+  // one credit request per journey goes to the welcome team.
   const jx = await journeyService.expandCancellation(allowedIds, from);
   const cancelIds = jx.appointmentIds;
   // Close the journey (and its payment link) BEFORE releasing anything in
   // Mindbody: a payment landing in between then hits the paid-after-release
   // alarm instead of confirming times that were just cancelled (review).
   if (jx.journeys.length) await journeyService.closeAfterCancel(jx.journeys);
-  const journeyRefunds = new Map(); // journey id → { journey, cents, names }
+  const journeyCredits = new Map(); // journey id → { journey, cents, names }
 
   for (const id of cancelIds) {
     try {
@@ -3425,12 +3430,12 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
         // If paid, not a reschedule, and outside 24h → notify finance team for refund
         // Within 24h or after the start: no refund per policy (full amount charged)
         if (journey && bookingRow) {
-          // Collected per journey; one refund request goes out after the loop.
+          // Collected per journey; one credit request goes out after the loop.
           if (!is_reschedule && !chargedInFull) {
-            const acc = journeyRefunds.get(journey.id) || { journey, cents: 0, names: [] };
+            const acc = journeyCredits.get(journey.id) || { journey, cents: 0, names: [] };
             acc.cents += Number(bookingRow.amount_cents) || 0;
             acc.names.push(jx.startFor(id) ? `${bookingRow.service_name} ${String(jx.startFor(id)).slice(11, 16)}` : bookingRow.service_name);
-            journeyRefunds.set(journey.id, acc);
+            journeyCredits.set(journey.id, acc);
           }
           bookingRow = null;
         }
@@ -3485,11 +3490,12 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
     }).catch(err => logger.error('Failed-cancel escalation email error:', err.message));
   }
 
-  for (const { journey, cents, names } of journeyRefunds.values()) {
-    const label = `${journeyService.journeyName(journey)} journey: ${names.join(', ')}`;
-    teamReasons.push(`Refund to process: ${label}`);
+  if (jx.journeys.length) await journeyService.settleAfterCancel(jx.journeys, cancelled);
+  for (const { journey, cents, names } of journeyCredits.values()) {
+    const label = `${journeyService.journeyName(journey)} combination: ${names.join(', ')}`;
+    teamReasons.push(`Credit to add: ${label}`);
     try {
-      await emailService.sendRefundNotificationEmail({
+      await emailService.sendCreditRequestEmail({
         customerName: journey.customer_name || customerName,
         customerPhone: from,
         serviceName: label,
@@ -3497,16 +3503,18 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
         amountCents: cents,
       });
     } catch (mailErr) {
-      db.logError('refund_notification_failed', `Refund owed to ${from} for ${label} (€${cents / 100}) — the finance notification email FAILED: ${mailErr.message}. MANUAL REVIEW: process the refund.`, '', JSON.stringify({ journeyId: journey.id }));
+      db.logError('credit_request_failed', `Credit owed to ${from} for ${label} (€${cents / 100}) — the team email FAILED: ${mailErr.message}. MANUAL REVIEW: add the credit.`, '', JSON.stringify({ journeyId: journey.id }));
     }
     const lang = conversationService.get(from)?.lang || 'en';
+    const amount = eurLabel(cents, lang);
     await whatsappService.sendText(
       from,
       lang === 'nl'
-        ? 'Bedankt voor je geduld! Ons team verwerkt je terugbetaling binnen 7 werkdagen. Je ziet het bedrag binnenkort terug op je oorspronkelijke betaalmethode.'
-        : 'Thanks for your patience! Our team will take care of your refund within 7 business days, you\'ll see it back on your original payment method shortly after.'
-    ).catch(err => logger.error('Journey refund message failed:', err.message));
+        ? `Je krijgt ${amount} tegoed op je account, te gebruiken bij een volgend bezoek. Ons team zet het er binnen een paar werkdagen op.`
+        : `You'll receive ${amount} as credit on your account, to use on a next visit. Our team will add it within a few business days.`
+    ).catch(err => logger.error('Journey credit message failed:', err.message));
   }
+
 
   if (teamReasons.length > 0) db.markConversationEscalated(from, teamReasons.join(' · '));
 
@@ -3525,6 +3533,7 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
     } : {}),
     ...(cancelledLate.length > 0 ? { within24h: true } : {}),
     ...(notes.length > 0 ? { policy_note: notes.join(' ') } : {}),
+    ...(journeyCredits.size > 0 ? { credit_note: 'These treatments were part of a paid combination: there is NO refund. The guest already got a message that the amount comes as credit on their account. Do not mention a refund or a refund timeline.' } : {}),
   };
 }
 

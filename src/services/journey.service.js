@@ -39,14 +39,14 @@ function scheduleLines(steps) {
 
 const T = {
   confirmed: (lang, j, massagePending) => (lang === 'nl'
-    ? `Je ${journeyName(j)} journey op ${payFirst.whenLabel(j.steps[0].dateTime, 'nl').replace(/ om \d\d:\d\d$/, '')} is betaald en geboekt ✨\n\n${scheduleLines(j.steps)}\n\nKom op tijd voor je eerste behandeling; tussen de behandelingen kun je ontspannen in de lounge.${massagePending ? '\n\nDe bevestiging van je massage volgt apart.' : ''}`
-    : `Your ${journeyName(j)} journey on ${payFirst.whenLabel(j.steps[0].dateTime, 'en').replace(/ at \d\d:\d\d$/, '')} is paid and booked ✨\n\n${scheduleLines(j.steps)}\n\nPlease arrive on time for your first treatment; between treatments you can relax in the lounge.${massagePending ? '\n\nThe confirmation of your massage follows separately.' : ''}`),
+    ? `Je combinatiebehandeling ${journeyName(j)} op ${payFirst.whenLabel(j.steps[0].dateTime, 'nl').replace(/ om \d\d:\d\d$/, '')} is betaald en geboekt ✨\n\n${scheduleLines(j.steps)}\n\nKom op tijd voor je eerste behandeling; tussen de behandelingen kun je ontspannen in de lounge.${massagePending ? '\n\nDe bevestiging van je massage volgt apart.' : ''}`
+    : `Your ${journeyName(j)} combination on ${payFirst.whenLabel(j.steps[0].dateTime, 'en').replace(/ at \d\d:\d\d$/, '')} is paid and booked ✨\n\n${scheduleLines(j.steps)}\n\nPlease arrive on time for your first treatment; between treatments you can relax in the lounge.${massagePending ? '\n\nThe confirmation of your massage follows separately.' : ''}`),
   released: (lang, j) => (lang === 'nl'
-    ? `Je ${journeyName(j)} journey op ${payFirst.whenLabel(j.steps[0].dateTime, 'nl')} is vrijgegeven, omdat de betaling niet op tijd binnen was. Er is niets afgeschreven. Wil je opnieuw boeken? Laat het me weten.`
-    : `Your ${journeyName(j)} journey on ${payFirst.whenLabel(j.steps[0].dateTime, 'en')} has been released because the payment did not come through in time. Nothing was charged. Would you like to book again? Just let me know.`),
+    ? `Je combinatiebehandeling ${journeyName(j)} op ${payFirst.whenLabel(j.steps[0].dateTime, 'nl')} is vrijgegeven, omdat de betaling niet op tijd binnen was. Er is niets afgeschreven. Wil je opnieuw boeken? Laat het me weten.`
+    : `Your ${journeyName(j)} combination on ${payFirst.whenLabel(j.steps[0].dateTime, 'en')} has been released because the payment did not come through in time. Nothing was charged. Would you like to book again? Just let me know.`),
   paidUnbooked: (lang, j) => (lang === 'nl'
-    ? `We hebben je betaling voor de ${journeyName(j)} journey ontvangen, maar konden niet alles automatisch vastleggen. Ons team neemt zo snel mogelijk contact met je op — je hoeft niets opnieuw te betalen.`
-    : `We received your payment for the ${journeyName(j)} journey, but could not secure everything automatically. Our team will contact you as soon as possible — you will never be asked to pay again.`),
+    ? `We hebben je betaling voor de combinatiebehandeling ${journeyName(j)} ontvangen, maar konden niet alles automatisch vastleggen. Ons team neemt zo snel mogelijk contact met je op — je hoeft niets opnieuw te betalen.`
+    : `We received your payment for the ${journeyName(j)} combination, but could not secure everything automatically. Our team will contact you as soon as possible — you will never be asked to pay again.`),
 };
 
 async function send(phone, text) {
@@ -232,6 +232,16 @@ async function sweep() {
  * to cancel (every live step added) and, per id, its journey and start time —
  * the 24-hour rule is per treatment (team, 1 Dec 2026), the refund one request.
  */
+// Unpaid journeys can only be cancelled as a whole (nothing is paid yet, and
+// the open link is for the full price). A PAID journey is cancelled per
+// treatment (team meeting, 3 Dec 2026): only the treatments the guest names.
+const UNPAID = ['awaiting_payment', 'booking_rooms'];
+
+/**
+ * cancel_appointments' journey view of the ids. Unpaid journey: one step's id
+ * brings every step of THIS sender's journey. Paid journey: the ids stay as
+ * they are; we only learn each step's start (for the 24-hour rule per step).
+ */
 async function expandCancellation(appointmentIds, phone = null) {
   const ids = [...(appointmentIds || [])];
   const asInput = (a) => (typeof ids[0] === 'number' ? Number(a) : String(a));
@@ -245,35 +255,54 @@ async function expandCancellation(appointmentIds, phone = null) {
     if (!j || (phone && String(j.phone) !== String(phone))) continue;
     if (!list.some(x => x.id === j.id)) list.push(j);
     byApt.set(String(id), j);
+    const whole = UNPAID.includes(j.status);
     for (const r of await db.getJourneyStepRows(j.id)) {
       if (!r.mindbody_appointment_id || ['cancelled', 'expired'].includes(r.status)) continue;
       const a = String(r.mindbody_appointment_id);
-      byApt.set(a, j);
       const step = (j.steps || []).find(st => Number(st.sessionTypeId) === Number(r.session_type_id));
       if (step) startByApt.set(a, step.dateTime);
+      if (!whole) continue;
+      byApt.set(a, j);
       if (!ids.some(x => String(x) === a)) ids.push(asInput(a));
     }
   }
   return { appointmentIds: ids, journeyFor: (id) => byApt.get(String(id)) || null, startFor: (id) => startByApt.get(String(id)) || null, journeys: list };
 }
 
-/** After cancel_appointments: the journey is cancelled; an open link is closed so it can't be paid. */
+/**
+ * Before the Mindbody cancels: an UNPAID journey is cancelled and its link is
+ * closed so it can't be paid. Paid journeys are settled afterwards
+ * (settleAfterCancel), because there only some steps may go.
+ */
 async function closeAfterCancel(journeys) {
   for (const j of journeys || []) {
-    const wasOpen = await db.updateJourneyIfStatus(j.id, ['awaiting_payment', 'booking_rooms'], { status: 'cancelled', cancelledAt: new Date().toISOString(), cancelReason: 'customer' });
-    if (wasOpen === true) {
-      if (j.stripe_session_id) {
-        paymentService.expireSession?.(j.stripe_session_id)?.catch?.(err => logger.warn(`Journey ${j.id}: closing the link failed:`, err.message));
-      }
-      for (const r of await db.getJourneyStepRows(j.id)) {
-        if (r.pay_first) await db.updateBookingEventIfStatus(r.id, ['awaiting_payment'], { status: 'expired', cancelledAt: new Date().toISOString(), cancelReason: 'customer' });
-      }
-      const pending = conversationService.get(j.phone)?.payFirstLinkPending;
-      if (pending && Number(pending.journeyId) === Number(j.id)) conversationService.update(j.phone, { payFirstLinkPending: null });
-      continue;
+    const wasOpen = await db.updateJourneyIfStatus(j.id, UNPAID, { status: 'cancelled', cancelledAt: new Date().toISOString(), cancelReason: 'customer' });
+    if (wasOpen !== true) continue;
+    if (j.stripe_session_id) {
+      paymentService.expireSession?.(j.stripe_session_id)?.catch?.(err => logger.warn(`Journey ${j.id}: closing the link failed:`, err.message));
     }
-    await db.updateJourneyIfStatus(j.id, ['paid', 'paying', 'paid_unbooked'], { status: 'cancelled', cancelledAt: new Date().toISOString(), cancelReason: 'customer' });
+    for (const r of await db.getJourneyStepRows(j.id)) {
+      if (r.pay_first) await db.updateBookingEventIfStatus(r.id, ['awaiting_payment'], { status: 'expired', cancelledAt: new Date().toISOString(), cancelReason: 'customer' });
+    }
+    const pending = conversationService.get(j.phone)?.payFirstLinkPending;
+    if (pending && Number(pending.journeyId) === Number(j.id)) conversationService.update(j.phone, { payFirstLinkPending: null });
   }
 }
 
-module.exports = { handlePaid, handleExpired, releaseJourney, sweep, expandCancellation, closeAfterCancel, journeyName, T };
+/**
+ * After the Mindbody cancels: a paid journey with no treatment left is cancelled.
+ * Only from 'paid': paid_unbooked / needs_review are already with the team and
+ * must stay visible as such.
+ */
+async function settleAfterCancel(journeys, cancelledIds) {
+  const gone = new Set((cancelledIds || []).map(String));
+  for (const j of journeys || []) {
+    if (UNPAID.includes(j.status)) continue;
+    let rows;
+    try { rows = await db.getJourneyStepRows(j.id); } catch (_) { continue; }
+    const left = rows.filter(r => r.mindbody_appointment_id && !['cancelled', 'expired'].includes(r.status) && !gone.has(String(r.mindbody_appointment_id)));
+    if (!left.length) await db.updateJourneyIfStatus(j.id, ['paid'], { status: 'cancelled', cancelledAt: new Date().toISOString(), cancelReason: 'customer' });
+  }
+}
+
+module.exports = { handlePaid, handleExpired, releaseJourney, sweep, expandCancellation, closeAfterCancel, settleAfterCancel, journeyName, T };

@@ -1,6 +1,7 @@
-// A journey is cancelled as a whole: one step's id cancels every step, the
-// 24-hour rule is measured from the FIRST step, and finance gets one refund
-// request for the journey price.
+// Cancelling a combination (journey). Team meeting 3 Dec 2026: before payment
+// it goes as a whole; after payment per treatment, and a treatment cancelled
+// more than 24 hours ahead becomes CREDIT on the account (no refund) — one
+// credit request per journey to the welcome team. 24 hours is per treatment.
 
 jest.mock('stripe', () => jest.fn().mockImplementation(() => ({
   checkout: { sessions: { create: jest.fn(), expire: jest.fn(), retrieve: jest.fn() } },
@@ -14,6 +15,7 @@ jest.mock('../src/services/whatsapp.service', () => ({
 jest.mock('../src/services/email.service', () => ({
   sendEscalationEmail: jest.fn().mockResolvedValue({}), sendBookingConfirmationEmail: jest.fn().mockResolvedValue({}),
   sendCancellationNotificationEmail: jest.fn().mockResolvedValue({}), sendRefundNotificationEmail: jest.fn().mockResolvedValue({}),
+  sendCreditRequestEmail: jest.fn().mockResolvedValue({}),
 }));
 jest.mock('../src/services/gift-card-check.service', () => ({}));
 jest.mock('../src/services/mindbody.service', () => {
@@ -66,8 +68,10 @@ async function bookAndPay() {
   return r.journey_booking_id;
 }
 
+// As after get_appointments: the guest was shown all three treatments.
+const SHOWN = { 7001: { dateTime: at('10:00'), serviceName: 'Oxygen Hydroxy' }, 7002: { dateTime: at('10:50'), serviceName: 'Red Light Therapy' }, 7003: { dateTime: at('11:40'), serviceName: 'Lymphatic Drainage' } };
 function cancel(ids) {
-  conversations.set(PHONE, { cancelConfirmedAt: Date.now() });
+  conversations.set(PHONE, { cancelConfirmedAt: Date.now(), knownAppointments: { ...SHOWN, ...(conversations.get(PHONE)?.knownAppointments || {}) } });
   return tools.toolCancelAppointments(PHONE, { appointment_ids: ids, is_reschedule: false, is_within_24h: false, service_name: 'Oxygen Hydroxy', date_time: at('10:00') });
 }
 
@@ -96,34 +100,67 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-test('cancelling one step cancels the whole journey', async () => {
+test('paid: cancelling one treatment cancels only that one (team, 3 Dec 2026)', async () => {
   const jid = await bookAndPay();
-  const r = await cancel([7001]);
-  expect(mindbody.cancelAppointment.mock.calls.map(c => Number(c[0])).sort()).toEqual([7001, 7002, 7003]);
+  const r = await cancel([7002]);
+  expect(mindbody.cancelAppointment.mock.calls.map(c => Number(c[0]))).toEqual([7002]);
+  expect(r.cancelled).toEqual([7002]);
+  expect(db.__journeys.get(jid).status).toBe('paid');
+});
+
+test('paid: cancelled well ahead → credit for that treatment, never a refund', async () => {
+  await bookAndPay();
+  const r = await cancel([7002]);
+  expect(email.sendRefundNotificationEmail).not.toHaveBeenCalled();
+  expect(email.sendCreditRequestEmail).toHaveBeenCalledTimes(1);
+  const mail = email.sendCreditRequestEmail.mock.calls[0][0];
+  expect(mail.amountCents).toBe(4050);
+  expect(mail.serviceName).toMatch(/RADIANCE combination: Red Light/);
+  expect(r.credit_note).toMatch(/NO refund/);
+  const whatsapp = require('../src/services/whatsapp.service');
+  expect(whatsapp.sendText.mock.calls.map(c => c[1]).join('\n')).toMatch(/€40\.50 as credit/);
+  expect(whatsapp.sendText.mock.calls.map(c => c[1]).join('\n')).not.toMatch(/refund/i);
+});
+
+test('paid: cancelling every treatment closes the journey, one credit request', async () => {
+  const jid = await bookAndPay();
+  const r = await cancel([7001, 7002, 7003]);
   expect(r.cancelled).toHaveLength(3);
   expect(db.__journeys.get(jid).status).toBe('cancelled');
+  expect(email.sendCreditRequestEmail).toHaveBeenCalledTimes(1);
+  expect(email.sendCreditRequestEmail.mock.calls[0][0].amountCents).toBe(20250);
 });
 
-test('cancelled well ahead: one refund email for the whole journey price', async () => {
-  await bookAndPay();
-  await cancel([7002]);
-  expect(email.sendRefundNotificationEmail).toHaveBeenCalledTimes(1);
-  expect(email.sendRefundNotificationEmail.mock.calls[0][0]).toMatchObject({ amountCents: 20250 });
-  expect(email.sendRefundNotificationEmail.mock.calls[0][0].serviceName).toMatch(/RADIANCE journey/);
-});
-
-test('24h is per treatment: only the treatments still more than 24h away are refunded (team, 1 Dec 2026)', async () => {
+test('24h is per treatment: credit only for the treatments still more than 24h away (team, 1 Dec 2026)', async () => {
   await bookAndPay();
   // 10:30 the day before: Oxygen 10:00 is inside 24h; Red Light 10:50 and the massage 11:40 are not.
   jest.setSystemTime(new Date('2026-12-02T10:30:00'));
-  const r = await cancel([7001]);
+  const r = await cancel([7001, 7002, 7003]);
   expect(r.within24h).toBe(true);
-  expect(email.sendRefundNotificationEmail).toHaveBeenCalledTimes(1);
-  const mail = email.sendRefundNotificationEmail.mock.calls[0][0];
+  expect(email.sendCreditRequestEmail).toHaveBeenCalledTimes(1);
+  const mail = email.sendCreditRequestEmail.mock.calls[0][0];
   expect(mail.amountCents).toBe(4050 + 11700);
   expect(mail.serviceName).toMatch(/Red Light/);
   expect(mail.serviceName).toMatch(/Lymphatic/);
   expect(mail.serviceName).not.toMatch(/Oxygen/);
+});
+
+test('Dutch guests get the credit amount with a decimal comma', async () => {
+  await bookAndPay();
+  conversations.set(PHONE, { lang: 'nl', cancelConfirmedAt: Date.now(), knownAppointments: SHOWN });
+  await tools.toolCancelAppointments(PHONE, { appointment_ids: [7002], is_reschedule: false, is_within_24h: false });
+  const whatsapp = require('../src/services/whatsapp.service');
+  expect(whatsapp.sendText.mock.calls.map(c => c[1]).join('\n')).toMatch(/€40,50 tegoed/);
+});
+
+test('unpaid: cancelling one step still cancels the whole journey', async () => {
+  conversations.set(PHONE, { lang: 'en', bookingConfirmedAt: Date.now(), offeredJourneys: [RADIANCE] });
+  const { journey_booking_id: jid } = await tools.toolBookJourney(PHONE, { itinerary_id: RADIANCE.id, client_name: 'Sanne de Vries', client_email: 'sanne@guest.fixture' });
+  jest.clearAllMocks();
+  await cancel([7001]);
+  expect(mindbody.cancelAppointment.mock.calls.map(c => Number(c[0])).sort()).toEqual([7001, 7002]);
+  expect(db.__journeys.get(jid).status).toBe('cancelled');
+  expect(email.sendCreditRequestEmail).not.toHaveBeenCalled();
 });
 
 test('cancelling an unpaid journey closes its payment link, and a late payment is flagged', async () => {

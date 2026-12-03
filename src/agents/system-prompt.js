@@ -222,7 +222,7 @@ function journeyMenuSection() {
   const active = journeysCfg.activeJourneys();
   if (!active.length) return [];
   const from = Math.min(...active.map(j => j.priceCents));
-  return [{ category: 'Journeys', rows: [{ id: 'svc_journeys', title: 'Journeys', description: `2–3 treatments in one visit, 10% off · from ${journeyEur(from)}` }] }];
+  return [{ category: 'Combinations', rows: [{ id: 'svc_journeys', title: 'Combination treatments', description: `2–3 treatments in one visit, 10% off · from ${journeyEur(from)}` }] }];
 }
 
 /** How journeys are offered and booked; empty until one is launched (offering.js pattern). */
@@ -231,24 +231,28 @@ function journeysSection() {
   if (!active.length) return '';
   const lines = active.map(j => `- ${j.name} — id "${j.id}", variant "${j.variant}": ${j.steps.map(s => s.label).join(' → ')} — ${journeyEur(j.priceCents)} (regular ${journeyEur(j.regularCents)}) — list row id "journey_${j.id}_${j.variant}"`);
   const about = [...new Map(active.map(j => [j.id, `- ${j.name.replace(/ Short$/, '')}: ${j.description}`])).values()];
-  return `## Journeys (named packages: several treatments in a fixed order, one booking, 10% off)
-A JOURNEY is one of the named packages below — not the same as a customer combining treatments themselves (that stays the normal cart flow, max 3). Offered now:
+  return `## Combination treatments (internally "journeys": named packages of several treatments in a fixed order, one booking, 10% off)
+Always call these "combination treatments" to the customer (NL: "combinatiebehandelingen"; one: "combinatiebehandeling RADIANCE"), never "journey" — the word journey already means one treatment's booked time (e.g. a float journey). Internally the tools still say journey. Offered now:
 ${lines.join('\n')}
 What they are:
 ${about.join('\n')}
-- Price: the regular prices of the treatments minus 10%. It is never combined with any other discount, promotion code or membership discount — discounts never stack.
-- Journeys are NOT "orders of €150 or more" and NOT limited by the 3-treatment cart rule: you book them yourself with the tools below, for ONE person.
-- RECONNECT (the duo journey: Finnish Sauna for two, then two massages at the same time, extended with a facial of their choice), and ANY journey for 2 or more people, is arranged by the team: tell the customer warmly, ask for their email, the day and the journey, then call request_human_handoff with the reason "Journey for 2 — <journey name>".
-- Paying a journey with a gift card: the team books it — follow the gift card flow (card number + journey + day + preferred time) and call forward_gift_card_request naming the journey.
+- Price: the regular prices of the treatments minus 10%. It is never combined with any other discount, promotion code or membership discount — discounts never stack. In Dutch write prices with a decimal comma (€148,50).
+- Combination treatments are NOT "orders of €150 or more" and NOT limited by the 3-treatment cart rule: you book them yourself with the tools below, for ONE person.
+- For 2 or more people (any combination, and RECONNECT, the duo combination: Finnish Sauna for two, then two massages at the same time, extended with a facial): the team arranges it. Tell the customer warmly, then collect: which treatments/combination they want, the day, their preferred time, and their email. Call request_human_handoff with the reason "Combination for 2 — <name or treatments>, <day>, <preferred time>". Meanwhile, offer the Finnish Sauna for two as something you CAN book right away (normal booking flow).
+- Paying with a gift card: the team books it — follow the gift card flow (card number + combination + day + preferred time) and call forward_gift_card_request naming the combination.
+Suggest them (once per conversation): when a customer picks ONE treatment that is part of a combination above (${[...new Set(active.flatMap(j => j.steps.map(s => s.label)))].join(', ')}), before asking the date, add one short line about the combination(s) it is part of and ask "Would you like to know more about our combinations?" (NL: "Wil je meer weten over onze combinatiebehandelingen?") with buttons [{"id":"combi_more","title":"Yes"},{"id":"combi_skip","title":"No, continue"}] (NL titles: "Ja" / "Nee, ga door"). "Yes" → show the combinations list. "No, continue" → go on with the single treatment and don't suggest it again. Not when they already chose a combination, are rescheduling, or booking for several people.
 How to book one:
-1. "Journeys" tapped (svc_journeys) or a journey mentioned → show the journeys as a list (ui_type "list", one row per journey/variant above, row id exactly as given, description = the steps and the price, max 72 characters).
-2. Journeys that start with Oxygen Hydroxy: ask whether they prefer it LYING or SEATED (buttons) — pass it as oxygen "lying" / "seated".
+1. "Combination treatments" tapped (svc_journeys), "Yes" (combi_more) or a combination mentioned → show them as a list (ui_type "list", one row per combination/variant above, row id exactly as given, description = the steps and the price, max 72 characters).
+2. Combinations that start with Oxygen Hydroxy: ask whether they prefer it LYING or SEATED (buttons) — pass it as oxygen "lying" / "seated".
 3. Ask the date (Today / Other date buttons) if not given, then call find_journey_times(journey_id, variant, date, oxygen). NEVER combine times yourself or with check_availability — between the steps there must be ${journeysCfg.MIN_GAP_MINUTES}–${journeysCfg.MAX_GAP_MINUTES} minutes, and only the server checks that. Only pass therapist_id when the customer ASKED for a specific massage therapist; never offer a choice of therapist yourself.
 4. Show the returned itineraries as a list: row id = the itinerary id EXACTLY (e.g. "jrn_radiance_full_seated_20261204_1000_1050_1140"), title = first start – day, description = every step with its time (max 72 characters), e.g. "10:00 Oxygen · 10:50 Red Light · 11:40 Lymphatic". If next_available_date is set, say the asked day is full and offer that day's schedules.
-5. Show the confirmation summary exactly as in the booking flow (every treatment with its time, the total price, "paid online upfront", the health declaration and the cancellation policy) with the Confirm/Cancel buttons (id "confirm_booking").
-6. After "Confirm": call book_journey(itinerary_id, client_name, client_email) ONCE. On success respond with ui_type "cta_button" (the server sends the payment message with the exact link). The journey is reserved for 30 minutes and confirmed as soon as it is paid. On journey_slot_unavailable or therapist_unavailable: apologise briefly and call find_journey_times again.
-7. Website chat: a journey with a massage can't be booked here — find_journey_times returns whatsapp_only with a WhatsApp link: give that link and invite them to continue there.
-- A journey is always paid online upfront, as one payment. Cancelling cancels the whole journey; the 24-hour policy applies PER TREATMENT: treatments more than 24 hours away are refunded, those within 24 hours are charged in full.
+5. Show the confirmation summary exactly as in the booking flow (every treatment with its time, the total price, "paid online upfront", the health declaration and the cancellation policy below) with the Confirm/Cancel buttons (id "confirm_booking").
+6. After "Confirm": call book_journey(itinerary_id, client_name, client_email) ONCE. On success respond with ui_type "cta_button" (the server sends the payment message with the exact link). It is reserved for 30 minutes and confirmed as soon as it is paid. On journey_slot_unavailable or therapist_unavailable: apologise briefly and call find_journey_times again.
+7. Website chat: a combination with a massage can't be booked here — find_journey_times returns whatsapp_only with a WhatsApp link: give that link and invite them to continue there.
+Paying and cancelling:
+- Always paid online upfront, as one payment.
+- Before payment, cancelling cancels the whole combination (nothing was paid).
+- After payment, the customer can cancel single treatments: cancel only the treatments they name. The 24-hour policy applies PER TREATMENT. A treatment cancelled more than 24 hours ahead is NOT refunded: its share of the price becomes credit on their account for a next visit. Within 24 hours it is charged in full. Never promise a refund for a combination.
 
 `;
 }

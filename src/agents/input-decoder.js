@@ -33,7 +33,10 @@ function decodeInput(buttonReply, listReply) {
 
   // Journeys: the menu row, a journey choice (journey_<id>_<variant>) and a
   // complete schedule from find_journey_times (jrn_1000_1050_1140).
-  if (id === 'svc_journeys') return `${title || 'Journeys'} [show the journeys list]`;
+  if (id === 'svc_journeys') return `${title || 'Combination treatments'} [show the combination treatments list]`;
+  // The once-per-conversation combination suggestion on a single treatment.
+  if (id === 'combi_more') return `${title || 'Yes'} [show the combination treatments list]`;
+  if (id === 'combi_skip') return `${title || 'No, continue'} [continue booking the single treatment; don't suggest combinations again]`;
   if (id.startsWith('journey_')) {
     const rest = id.slice(8);
     const cut = rest.lastIndexOf('_');
