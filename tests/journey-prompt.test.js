@@ -70,13 +70,15 @@ test('the bot calls them combination treatments, not journeys', () => {
   expect(prompt).toMatch(/"title":"Combination treatments"|title: 'Combination treatments'|Combination treatments/);
 });
 
-test('single treatment → one suggestion with Yes / No, continue', () => {
+test('every treatment pick → choice: just this treatment or a combination (Sam, 3 Dec 2026)', () => {
   const prompt = load('2026-01-01');
-  expect(prompt).toMatch(/combi_more/);
-  expect(prompt).toMatch(/Nee, ga door/);
-  expect(prompt).toMatch(/once per conversation/);
+  expect(prompt).toMatch(/right after EVERY treatment pick/);
+  expect(prompt).toMatch(/"id":"combi_skip","title":"Just <treatment>"/);
+  expect(prompt).toMatch(/"id":"combi_more","title":"Combination"/);
+  expect(prompt).toMatch(/Alleen <behandeling>/);
+  expect(prompt).toMatch(/adding another treatment to a booking in progress/);
   expect(decodeInput({ id: 'combi_more', title: 'Ja' })).toMatch(/show the combination treatments list/);
-  expect(decodeInput({ id: 'combi_skip', title: 'Nee, ga door' })).toMatch(/continue booking the single treatment/);
+  expect(decodeInput({ id: 'combi_skip', title: 'Nee, ga door' })).toMatch(/just this treatment: continue/);
 });
 
 test('2 people: collect treatments and time for the team, offer the Finnish Sauna for two', () => {
