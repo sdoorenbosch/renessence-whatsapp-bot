@@ -3312,6 +3312,19 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
   // cancelled in time becomes CREDIT on the guest's account, not a refund:
   // one credit request per journey goes to the welcome team.
   const jx = await journeyService.expandCancellation(allowedIds, from);
+  // Only an unpaid or a fully paid journey can be cancelled here. While the
+  // payment is being processed ('paying') the massage may be booking right
+  // now, and paid_unbooked / needs_review are already with the team: cancelling
+  // then would let state and credit drift (security review, 3 Dec 2026).
+  // Nothing is cancelled in that case.
+  const busy = jx.journeys.find(j => j.status === 'paying');
+  if (busy) {
+    return { error: 'journey_payment_processing', message: 'This combination\'s payment is being processed right now, so NOTHING was cancelled. Tell the customer briefly and ask them to try again in a minute (keep their confirmation; just call cancel_appointments again when they ask).' };
+  }
+  const withTeam = jx.journeys.find(j => !['paid', 'awaiting_payment', 'booking_rooms'].includes(j.status));
+  if (withTeam) {
+    return { error: 'journey_with_team', message: 'Our team is already handling this combination, so NOTHING was cancelled. Tell the customer the team will arrange the cancellation and call request_human_handoff with the reason "Cancel combination treatment(s)".' };
+  }
   const cancelIds = jx.appointmentIds;
   // Close the journey (and its payment link) BEFORE releasing anything in
   // Mindbody: a payment landing in between then hits the paid-after-release

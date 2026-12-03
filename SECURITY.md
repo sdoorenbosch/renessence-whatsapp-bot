@@ -35,3 +35,4 @@ Annuleren per behandeling met tegoed, naam, upsell, 2 personen, live vanaf 15 de
 - [D9] het tegoedbedrag komt uit de betaalde rij in de database, nooit van het model; alleen behandelingen met status paid en meer dan 24 uur vooruit tellen.
 - [D3] de nieuwe tegoedmail aan het team escapet elke waarde (escapeHtml).
 - Mislukt de tegoedmail, dan komt er een review-melding (credit_request_failed), zodat het tegoed niet stil verdwijnt.
+- [B4/D9] gefixt na de automatische review: annuleren wordt geweigerd zolang de betaling van een journey verwerkt wordt (paying), en bij paid_unbooked/needs_review gaat het naar het team; zo kan status of tegoed niet uit de pas lopen (tests/journey-cancel.test.js).

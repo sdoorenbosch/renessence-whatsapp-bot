@@ -199,3 +199,20 @@ test('someone else\'s journey is never pulled into a cancellation', async () => 
   await cancel([7001]);
   expect(mindbody.cancelAppointment.mock.calls.map(c => Number(c[0]))).toEqual([7001]);
 });
+
+test('a journey whose payment is being processed is not cancelled (security review, 3 Dec 2026)', async () => {
+  const jid = await bookAndPay();
+  db.__journeys.get(jid).status = 'paying';
+  const r = await cancel([7002]);
+  expect(r.error).toBe('journey_payment_processing');
+  expect(mindbody.cancelAppointment).not.toHaveBeenCalled();
+  expect(email.sendCreditRequestEmail).not.toHaveBeenCalled();
+});
+
+test('a journey already with the team is not cancelled by the bot', async () => {
+  const jid = await bookAndPay();
+  db.__journeys.get(jid).status = 'needs_review';
+  const r = await cancel([7002]);
+  expect(r.error).toBe('journey_with_team');
+  expect(mindbody.cancelAppointment).not.toHaveBeenCalled();
+});
