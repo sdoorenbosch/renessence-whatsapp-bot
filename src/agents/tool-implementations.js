@@ -9,6 +9,7 @@ const whatsappService = require('../services/whatsapp.service');
 const emailService = require('../services/email.service');
 const releaseNotice = require('../services/release-notice.service');
 const giftCardCheck = require('../services/gift-card-check.service');
+const giftCards = require('../services/gift-card-booking.service');
 const db = require('../data/database');
 const logger = require('../utils/logger');
 const { formatDutchDate, formatDutchTime, formatDateISO, addDays } = require('../utils/date');
@@ -60,6 +61,20 @@ const DISCONTINUED_SESSION_TYPES = new Map([
 // A single Confirm tap may cover a multi-treatment summary; this bounds it.
 // Matches the journey cap (too_many_treatments): a summary can never list more.
 const MAX_BOOKINGS_PER_CONFIRM = 3;
+
+const GIFT_CARD_NOT_CHECKED = {
+  error: 'gift_card_not_checked',
+  message: 'Nothing was booked: no gift card was checked for this treatment in this chat. Call check_gift_card with the customer\'s card number and this session_type_id first; book with pay_with_gift_card only after it returns covers: true.',
+};
+const GIFT_CARD_TERMS_REQUIRED = {
+  error: 'gift_card_terms_not_shown',
+  message: 'Nothing was booked: the customer has not yet confirmed a summary that includes the gift-card terms. Show the confirmation summary again with the Confirm/Cancel buttons (id "confirm_booking") — the server adds the gift-card line — and book after the new Confirm tap.',
+};
+const GIFT_CARD_TO_TEAM = (why) => ({
+  error: 'gift_card_to_team',
+  message: `Nothing was booked (${why}). Do NOT retry with the gift card and never mention a balance. Tell the customer kindly that our team will arrange this booking with their gift card, then call forward_gift_card_request with the card number, the treatment and the day/time they chose.`,
+});
+const GIFT_CARD_BOOKED_NOTE = 'Booked, paid with the gift card. Confirm warmly: there is NO payment link and nothing to pay online. Remind them to bring the gift card to reception, where the amount is redeemed — also if they do not show up or cancel within 24 hours.';
 
 const CONFIRMATION_REQUIRED = {
   error: 'confirmation_required',
@@ -1552,7 +1567,7 @@ async function bookPayFirst(from, { client, session_type_id, start_date_time, st
 //     day than the slot that was booked; confirmed_day_differs) → the booking.
 // From the guest lookup on, client_email is the address that passed the check
 // or null — never the model's word.
-async function toolBookAppointment(from, { session_type_id, start_date_time, staff_id, client_name, client_email, notes, skip_payment, defer_payment, client_phone, replace_pending_payment, keep_pending_payment }) {
+async function toolBookAppointment(from, { session_type_id, start_date_time, staff_id, client_name, client_email, notes, skip_payment, defer_payment, client_phone, replace_pending_payment, keep_pending_payment, pay_with_gift_card }) {
   // Discontinued treatments can never be booked, whatever the model was told.
   if (DISCONTINUED_SESSION_TYPES.has(Number(session_type_id))) {
     return discontinuedResult(DISCONTINUED_SESSION_TYPES.get(Number(session_type_id)));
@@ -1581,6 +1596,14 @@ async function toolBookAppointment(from, { session_type_id, start_date_time, sta
     };
   }
 
+  // Paying with a gift card: only a card the server itself checked in this
+  // chat for this treatment (check_gift_card → covers), never the model's word.
+  let giftCard = null;
+  if (pay_with_gift_card) {
+    giftCard = giftCards.currentCard(from);
+    if (!giftCard || giftCard.sessionTypeId !== Number(session_type_id)) return GIFT_CARD_NOT_CHECKED;
+  }
+
   // What this number gave us at an earlier booking (never throws).
   const stored = await storedContact(from);
 
@@ -1588,7 +1611,9 @@ async function toolBookAppointment(from, { session_type_id, start_date_time, sta
   // journey and Confirm gates — re-sharing a link or answering "did my payment
   // go through?" must never need a new confirmation or go to the team, and a
   // guest must never be asked to pay twice for the same time.
-  const isPayFirstType = payFirstCfg.isPayFirst(session_type_id);
+  // A gift card replaces the online payment, so a pay-first treatment paid
+  // with one is booked straight away like any other (the balance is checked).
+  const isPayFirstType = payFirstCfg.isPayFirst(session_type_id) && !giftCard;
   let payFirstReplaceRows = null;
   if (isPayFirstType) {
     if (String(from).startsWith('web_')) {
@@ -1680,6 +1705,9 @@ async function toolBookAppointment(from, { session_type_id, start_date_time, sta
     }
   }
   const thisGuestName = client_name || `${client.FirstName || ''} ${client.LastName || ''}`;
+  // A gift card pays for the chat owner's own booking only; for someone else
+  // the team arranges it (who owns the card, who redeems it).
+  if (giftCard && (companionNote || onCompanionProfile)) return GIFT_CARD_TO_TEAM('another person');
 
   // Idempotency guard: if this customer already has a fresh, non-cancelled
   // booking for this exact session type + time, reuse it instead of creating a
@@ -1726,6 +1754,12 @@ async function toolBookAppointment(from, { session_type_id, start_date_time, sta
       // over-threshold journey has a 'paid'/'payment_sent' row too, and
       // answering it with "pay at reception" would contradict a live payment
       // link whose fuse can then silently cancel it (verify finding: refire).
+      // Booked with a gift card: nothing to pay online, ever — without this a
+      // re-fire of a pay-online treatment would land in the cart and be billed.
+      if (existingBooking.status === 'gift_card') {
+        return { ...base, requiresPayment: false, paidWithGiftCard: true, message: GIFT_CARD_BOOKED_NOTE };
+      }
+
       if (existingBooking.status === 'paid') {
         return {
           ...base,
@@ -1882,6 +1916,13 @@ async function toolBookAppointment(from, { session_type_id, start_date_time, sta
   // they have their own confirmation in the reschedule flow.
   if (!skip_payment) {
     if (!confirmedRecently(from)) return CONFIRMATION_REQUIRED;
+    // The gift-card terms (no-show and late cancel are charged to the card)
+    // must have been in the summary the guest confirmed: shown before the tap.
+    if (giftCard) {
+      const shown = conversationService.get(from)?.giftCard?.termsShownAt;
+      const tapped = conversationService.get(from)?.bookingConfirmedAt;
+      if (!shown || !tapped || shown > tapped) return GIFT_CARD_TERMS_REQUIRED;
+    }
     // One Confirm tap covers the whole summary the customer confirmed — which
     // may list several treatments (sauna + two floats). Consuming it on the
     // FIRST booking made every later book_appointment in the same turn bounce
@@ -1980,14 +2021,36 @@ async function toolBookAppointment(from, { session_type_id, start_date_time, sta
     return started;
   }
 
+  // The hold below is released once the booking row is saved; on a failed
+  // booking it simply expires after two minutes (erring on "card in use").
+  let giftHoldId = null;
+  // Read the card's balance again right before booking and subtract what is
+  // already booked on it: the check may be an hour old, or the card may have
+  // been used since (another chat, the desk, an earlier booking here).
+  if (giftCard) {
+    const priceNow = paymentService.getPriceInCents(session_type_id);
+    const re = priceNow ? await giftCards.recheckForBooking(giftCard, priceNow) : { ok: false, reason: 'no_price' };
+    if (!re.ok) {
+      logger.warn(`[${from}] gift-card booking refused at recheck: ${re.reason}`);
+      return GIFT_CARD_TO_TEAM('the card could not be confirmed to cover it');
+    }
+    giftHoldId = re.holdId;
+  }
+
   // 2. Book appointment — extract Mindbody error message on failure
   // Always tag bookings made via the WhatsApp bot so staff can identify them in Mindbody.
   // Pay-on-location treatments (Float, saunas, oxygen, etc.) carry no Stripe link,
   // so we tag them UNPAID in Mindbody — that's how the front desk knows to collect
   // payment at the visit.
-  const payOnLocation = !paymentService.requiresOnlinePayment(session_type_id);
+  // A gift-card booking is neither: the desk redeems the card (also on a
+  // no-show or a cancel inside 24h) — the note carries the number for that.
+  const payOnLocation = !giftCard && !paymentService.requiresOnlinePayment(session_type_id);
   const botTag = '📱 WhatsApp Bot';
   const noteParts = [botTag];
+  if (giftCard) {
+    const due = paymentService.getPriceInCents(session_type_id);
+    noteParts.push(`🎁 GIFT CARD ${giftCard.number} — NOT REDEEMED YET: redeem €${(due / 100).toFixed(2).replace(/\.00$/, '')} at the visit, also on a no-show or a cancellation inside 24h`);
+  }
   if (payOnLocation) noteParts.push('UNPAID — pay on location');
   if (companionNote) noteParts.push(companionNote);
   if (emailNote) noteParts.push(emailNote);
@@ -2093,12 +2156,17 @@ async function toolBookAppointment(from, { session_type_id, start_date_time, sta
     // Pay-on-location bookings get their own status so the unpaid-timeout cron
     // (which only scans 'pending'/'confirmed'/'payment_sent') never touches them —
     // they are legitimately unpaid-online and must not be auto-cancelled.
-    status: payOnLocation ? 'pay_on_location' : 'pending',
+    status: giftCard ? 'gift_card' : (payOnLocation ? 'pay_on_location' : 'pending'),
     amountCents: paymentService.getPriceInCents(session_type_id),
     appointmentDate: start_date_time,
     mindbodyAppointmentId: appointment.Id,
+    giftCardHash: giftCard ? giftCard.hash : null,
   });
-  if (!bookingEventId && !payOnLocation && !skip_payment) {
+  // The row (if saved) now holds the amount on the card.
+  giftCards.releaseHold(giftHoldId);
+  // A gift-card booking needs its row too: the row is what marks the amount
+  // as spoken for on the card, so without it the card could pay twice.
+  if (!bookingEventId && (!payOnLocation || giftCard) && !skip_payment) {
     // logBookingEvent swallows DB errors and returns undefined. For a PAY-ONLINE
     // booking that leaves a live Mindbody slot with NO audit row — and the
     // unpaid-timeout cron reads only booking_events, so it could never bill it,
@@ -2137,6 +2205,26 @@ async function toolBookAppointment(from, { session_type_id, start_date_time, sta
 
   // 4. Payment
   const priceCents = paymentService.getPriceInCents(session_type_id);
+
+  // Paid with a gift card: no cart, no link. The team gets the number and the
+  // amount to redeem; a failed email is flagged so the redemption isn't lost
+  // (the number is in the Mindbody note as well).
+  if (giftCard) {
+    try {
+      await emailService.sendGiftCardBookedEmail({
+        customerName: thisGuestName.trim() || null,
+        customerPhone: from,
+        giftCardNumber: giftCard.number,
+        serviceName,
+        dateTime: dateTimeLabel,
+        amountCents: priceCents,
+      });
+    } catch (mailErr) {
+      logger.error('Gift card booking email error:', mailErr.message);
+      db.logError('gift_card_email_failed', `Gift-card booking for ${from} (apt ${appointment.Id}, ${serviceName}, €${(priceCents || 0) / 100}) — the team email FAILED: ${mailErr.message}. The card number is in the Mindbody appointment note: redeem it at the visit.`, '', JSON.stringify({ appointmentId: appointment.Id }));
+    }
+    return { success: true, appointmentId: appointment.Id, serviceName, dateLabel, timeLabel, dateTimeLabel, requiresPayment: false, paidWithGiftCard: true, message: GIFT_CARD_BOOKED_NOTE };
+  }
 
   // Pay-on-location treatments (Float, saunas, oxygen, red light, hydrowave, gym
   // combos) are settled at reception and the appointment is tagged UNPAID in
@@ -3009,6 +3097,18 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
         logger.error(`Cancel ${id}: paid-row lookup failed (${lookupErr.message}) — paid state UNKNOWN, will flag for review`);
       }
 
+      // Booked with a gift card? Then a late cancel is redeemed from the card
+      // (the guest agreed to that before Confirm). Best effort: a failed read
+      // only means the team email below doesn't say "gift card".
+      let giftRow = null;
+      try {
+        const g = await db.query(
+          `SELECT amount_cents, service_name FROM booking_events WHERE mindbody_appointment_id = $1 AND status = 'gift_card' ORDER BY created_at DESC LIMIT 1`,
+          [String(id)]
+        );
+        giftRow = g.rows?.[0] || null;
+      } catch (_) { giftRow = null; }
+
       const cancelledApt = await mindbodyService.cancelAppointment(id);
       // H14: push to cancelled immediately after Mindbody succeeds — side-effect failures below
       // must NOT affect the cancelled/failed reporting
@@ -3046,9 +3146,11 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
       // side-effects, so that none of them failing can lose it.
       if (chargedInFull) {
         const treatment = bookingRow?.service_name || known?.serviceName || service_name || 'treatment';
-        teamReasons.push(late
-          ? `Late cancellation (inside 24h): ${treatment} — check the fee`
-          : `Cancelled after its start time: ${treatment} — check the fee`);
+        teamReasons.push(giftRow
+          ? `Gift-card booking cancelled ${late ? 'inside 24h' : 'after its start'}: ${treatment} — redeem €${((giftRow.amount_cents || 0) / 100)} from the gift card (number in the Mindbody note)`
+          : late
+            ? `Late cancellation (inside 24h): ${treatment} — check the fee`
+            : `Cancelled after its start time: ${treatment} — check the fee`);
       }
 
       // Side-effects run in their own try/catch so they never flip this ID to failed[]
@@ -3065,9 +3167,13 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
           logger.warn('Stripe session cancel error:', err.message)
         );
 
+        // A gift-card booking cancelled inside 24h is still owed from the card:
+        // it keeps counting as spoken for on that card (gift_card_owed), or
+        // the guest could rebook the same balance before the desk redeems it.
+        const cancelStatus = giftRow && chargedInFull ? 'gift_card_owed' : 'cancelled';
         db.query(
-          `UPDATE booking_events SET status = 'cancelled', cancelled_at = NOW(), cancel_reason = 'customer' WHERE mindbody_appointment_id = $1`,
-          [id]
+          `UPDATE booking_events SET status = $2, cancelled_at = NOW(), cancel_reason = 'customer' WHERE mindbody_appointment_id = $1`,
+          [id, cancelStatus]
         ).catch(err => logger.error('DB cancel log:', err.message));
 
         // Drop the cancelled appointment from the in-progress cart so a later
@@ -3088,7 +3194,11 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
           dateTime: bookingRow?.start_date_time || date_time,
           isWithin24h: chargedInFull,
           isReschedule: !!is_reschedule,
-          statusNote: recordedAsNoShow
+          statusNote: giftRow
+            ? (chargedInFull
+              ? `This booking was paid with a GIFT CARD and was cancelled inside 24 hours: please redeem €${(giftRow.amount_cents || 0) / 100} from the gift card (the number is in the Mindbody appointment note). The guest agreed to this before confirming.`
+              : 'This booking was paid with a GIFT CARD and cancelled in time: nothing to redeem.')
+            : recordedAsNoShow
             ? 'Mindbody recorded this cancellation with status "NoShow". The booking is released, but the calendar entry may still show as a billable no-show — please check the appointment in Mindbody and correct it to a cancellation if needed (therapist pay/billing).'
             : null,
           ...(dateNote ? { dateNote } : {}),
@@ -3519,17 +3629,44 @@ async function toolForwardReschedule(from, name, { new_date, treatment, customer
   return withPaymentLinksClosed(from, { sent: true });
 }
 
-// Detect an OLD (pre-migration) gift-card number. Read-only, no side effects.
-// The model calls this the moment a customer gives a gift-card number, so it can
-// warn them it won't work online and route them to the team instead.
-function toolCheckGiftCard({ gift_card_number }) {
+// Detect an OLD (pre-migration) gift-card number and — once the treatment is
+// known — whether the card's balance covers it (Dec 2026: the bot then books
+// it itself, see services/gift-card-booking.service.js). Read-only.
+async function toolCheckGiftCard(from, { gift_card_number, session_type_id }) {
   const isOld = giftCardCheck.isOldGiftCard(gift_card_number);
-  return {
-    is_old_system: isOld,
-    message: isOld
-      ? 'This gift card is from the OLD system and will error if used for online payment. Explain that to the customer, then collect their email, appointment date and appointment type and call forward_gift_card_request with old_system: true. Do NOT ask them to pay online.'
-      : 'Not an old-system card. Continue the normal gift-card flow (collect treatment + day, then forward_gift_card_request).',
-  };
+  if (isOld) {
+    return {
+      is_old_system: true,
+      message: 'This gift card is from the OLD system and will error if used for online payment. Explain that to the customer, then collect their email, appointment date and appointment type and call forward_gift_card_request with old_system: true. Do NOT ask them to pay online.',
+    };
+  }
+  const toTeam = 'Do NOT book it yourself; the team arranges the booking, as before. First ASK the customer which day (and time preference) they want, unless they already named one in this chat — never invent or assume a day. Only then call forward_gift_card_request.';
+  if (!session_type_id) {
+    return {
+      is_old_system: false,
+      message: 'Not an old-system card. Ask which treatment they want (if not known yet), then call check_gift_card again with the same number AND that treatment\'s session_type_id to see whether the card covers it.',
+    };
+  }
+  const sessionTypeId = Number(session_type_id);
+  const priceCents = paymentService.getPriceInCents(sessionTypeId);
+  if (DISCONTINUED_SESSION_TYPES.has(sessionTypeId) || !priceCents) {
+    return { is_old_system: false, covers: false, message: `This treatment can't be paid with a gift card by the assistant. ${toTeam}` };
+  }
+  const r = await giftCards.checkCard(from, gift_card_number, { sessionTypeId, priceCents });
+  switch (r.status) {
+    case 'covers':
+      return {
+        is_old_system: false,
+        covers: true,
+        message: 'The gift card covers this treatment. Continue the NORMAL booking flow for this treatment (day → check_availability → time). The confirmation summary uses the buttons [{"id":"confirm_booking","title":"Confirm"},{"id":"cancel_booking","title":"Cancel"}] and does NOT mention online payment or a payment link; the server adds the gift-card terms line itself. After the Confirm tap call book_appointment with pay_with_gift_card: true. Never tell the customer the balance or any amount left on the card — only that it covers this treatment.',
+      };
+    case 'too_short':
+      return { is_old_system: false, covers: false, message: 'That does not look like a full gift-card number. Ask the customer to send the complete number exactly as it is on the card.' };
+    case 'limit':
+      return { is_old_system: false, covers: false, message: `The assistant can't check more gift cards in this chat right now. ${toTeam}` };
+    default:
+      return { is_old_system: false, covers: false, message: `It could not be confirmed online that this card covers this treatment (do NOT say the card is invalid, empty or too low — you don't know which). Tell the customer kindly that our team will arrange it with their gift card. ${toTeam}` };
+  }
 }
 
 // Gift-card bookings are handled by the team, not the bot — redeeming a gift

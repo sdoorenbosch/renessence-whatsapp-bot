@@ -53,6 +53,7 @@ const TOOLS = [
           client_phone: { type: 'string', description: 'Customer phone number — required for web chat sessions where phone is not known from WhatsApp. Only a number the visitor typed in this chat; never make one up.' },
           replace_pending_payment: { type: 'boolean', description: 'Only after the result open_checkout_exists, when the customer wants the NEW time to REPLACE their unpaid earlier one.' },
           keep_pending_payment: { type: 'boolean', description: 'Only after the result open_checkout_exists, when the customer wants BOTH (the earlier unpaid one stays open).' },
+          pay_with_gift_card: { type: 'boolean', description: 'true ONLY when check_gift_card returned covers: true for this treatment in this chat and the customer wants to pay with that card. Books without any online payment; the desk redeems the card. The server re-checks the balance and refuses otherwise.' },
         },
         required: ['session_type_id', 'start_date_time'],
       },
@@ -203,11 +204,12 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'check_gift_card',
-      description: "Check whether a gift-card number the customer gave is from Renessence's OLD (pre-migration) system, which no longer works for online payment. ALWAYS call this the moment a customer provides a gift-card number they want to use, BEFORE collecting anything else. Returns { is_old_system }. If is_old_system is true, follow the old-gift-card flow in the instructions.",
+      description: "Check a gift-card number the customer wants to pay with. ALWAYS call this the moment a customer provides one. Without session_type_id it only tells whether the card is from the OLD (pre-migration) system. WITH the session_type_id of the chosen treatment it also checks in Mindbody whether the balance covers that treatment: covers: true means the assistant books it itself (book_appointment with pay_with_gift_card: true after the Confirm tap); otherwise the team handles it (forward_gift_card_request). The balance itself is never returned.",
       parameters: {
         type: 'object',
         properties: {
           gift_card_number: { type: 'string', description: 'The gift-card number exactly as the customer typed it (spaces/dashes are fine — they are ignored).' },
+          session_type_id: { type: 'integer', description: 'The session_type_id of the single treatment the customer wants to pay with this card. Leave out while the treatment is not known yet.' },
         },
         required: ['gift_card_number'],
       },
@@ -217,7 +219,7 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'forward_gift_card_request',
-      description: "Forward a gift-card booking request to the Renessence team by email. Use when a customer wants to pay with a gift card / cadeaubon. The bot does NOT book gift-card requests itself — the team handles them. For a normal gift card, collect the gift card number, which treatment they want, and which day. For an OLD-system gift card (check_gift_card returned is_old_system), collect the gift card number, their email, the appointment date, and the appointment type, and set old_system: true. Ask one at a time if needed, then call this once. Do NOT call book_appointment or send_payment for a gift-card booking.",
+      description: "Forward a gift-card booking request to the Renessence team by email. Use when a customer wants to pay with a gift card / cadeaubon. Use it when check_gift_card did NOT return covers: true (balance not enough or not confirmed, a class, a combination, more than one person) — then the team handles the booking. For a normal gift card, collect the gift card number, which treatment they want, and which day. For an OLD-system gift card (check_gift_card returned is_old_system), collect the gift card number, their email, the appointment date, and the appointment type, and set old_system: true. Ask one at a time if needed, then call this once. Do NOT call send_payment for a gift-card booking.",
       parameters: {
         type: 'object',
         properties: {

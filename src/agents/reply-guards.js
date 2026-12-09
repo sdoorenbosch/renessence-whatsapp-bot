@@ -27,6 +27,7 @@
 const db = require('../data/database');
 const logger = require('../utils/logger');
 const conversationService = require('../services/conversation.service');
+const giftCards = require('../services/gift-card-booking.service');
 const { EN_DAYS, toYmd, localDay, dayLabel, shortDayLabel, weekdaysAround, findWeekdayDates, correctWeekdays } = require('../utils/calendar');
 
 // ---- Promise check: a late arrival, cancellation or move that is "fine" ----
@@ -432,10 +433,32 @@ const weekdayGuard = {
   },
 };
 
+// Gift-card bookings (Dec 2026): the guest must read, before tapping Confirm,
+// that the card is also charged on a no-show or a cancellation inside 24
+// hours. That line is not left to the model: when a card was checked in this
+// chat, every confirmation summary carries it, added here, and book_appointment
+// only books with the card after a summary with the line went out
+// (giftCard.termsShownAt) and before the Confirm tap.
+const giftCardTermsGuard = {
+  kind: 'gift_card_terms',
+  check() { return null; },
+  correct(from, args) {
+    if (!isSummary(args) || !giftCards.currentCard(from)) return args;
+    if (giftCards.hasTerms(args.message)) return args;
+    const text = giftCards.termsText(replyLang(from, args));
+    return { ...args, message: `${String(args.message || '').trim()}\n\n${text}` };
+  },
+  onSent(from, args) {
+    if (!isSummary(args) || !giftCards.hasTerms(args.message)) return;
+    const card = giftCards.currentCard(from);
+    if (card) conversationService.set(from, { giftCard: { ...card, termsShownAt: Date.now() } });
+  },
+};
+
 // Other checks on a reply are added here: { kind, check(from, args, ctx) →
 // null | { error, message }, onRepeat?(from, args, ctx), onBounce?(from, args,
 // objection, ctx), correct?(from, args, ctx) → args, onSent?(from, args, ctx) }.
-const GUARDS = [promiseGuard, weekdayGuard];
+const GUARDS = [promiseGuard, weekdayGuard, giftCardTermsGuard];
 
 /** A broken check must never cost the guest their answer: it counts as "no objection". */
 function objectionOf(guard, from, args, ctx) {
