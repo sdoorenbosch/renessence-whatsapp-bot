@@ -252,9 +252,28 @@ describe('book_appointment with pay_with_gift_card', () => {
       giftCards.recheckForBooking(card, price(MASSAGE_60)),
     ]);
     expect([a.ok, b.ok].sort()).toEqual([false, true]);
-    // Once the winner's row is saved its hold goes; the DB then counts it.
+    // Once the winner's row is saved the DB counts it and later checks skip the hold.
+    jest.advanceTimersByTime(10);
     giftCards.releaseHold(a.holdId || b.holdId);
+    jest.advanceTimersByTime(10);
     expect((await giftCards.recheckForBooking(card, price(MASSAGE_60))).ok).toBe(true);
+  });
+
+  test('a check whose DB read began before the row was saved still counts the hold', async () => {
+    const card = { number: '123456789012', hash: giftCards.hashOf('123456789012') };
+    mindbody.getGiftCardBalanceCents.mockResolvedValue(price(MASSAGE_60) + 1000);
+    const first = await giftCards.recheckForBooking(card, price(MASSAGE_60));
+    expect(first.ok).toBe(true);
+    // Second check starts; its reserved-sum read returns before the first row exists...
+    let releaseRead;
+    db.getGiftCardReservedCents.mockImplementationOnce(() => new Promise(r => { releaseRead = () => r(0); }));
+    const second = giftCards.recheckForBooking(card, price(MASSAGE_60));
+    await Promise.resolve(); await Promise.resolve();
+    // ...then the first booking's row is saved and its hold released.
+    jest.advanceTimersByTime(5);
+    giftCards.releaseHold(first.holdId);
+    releaseRead();
+    expect((await second).ok).toBe(false);
   });
 
   test('a DB error on the reserved amount refuses instead of assuming nothing is booked', async () => {

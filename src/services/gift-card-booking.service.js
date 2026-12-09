@@ -42,15 +42,22 @@ const perChat = new Map(); // from -> [{ at, hash }]
 const HOLD_MS = 2 * 60 * 1000;
 const holds = new Map(); // id -> { hash, cents, at }
 let nextHold = 1;
-function heldCents(hash, now = Date.now()) {
+// A released hold (its row is saved) still counts for a check that STARTED
+// before the release: that check's DB read may have run before the row
+// existed (review, 9 Dec 2026).
+function heldCents(hash, checkStartedAt, now = Date.now()) {
   let sum = 0;
   for (const [id, h] of holds) {
     if (now - h.at > HOLD_MS) { holds.delete(id); continue; }
-    if (h.hash === hash) sum += h.cents;
+    if (h.hash !== hash) continue;
+    if (!h.savedAt || h.savedAt >= checkStartedAt) sum += h.cents;
   }
   return sum;
 }
-function releaseHold(id) { if (id) holds.delete(id); }
+function releaseHold(id) {
+  const h = id ? holds.get(id) : null;
+  if (h) h.savedAt = Date.now();
+}
 let globalLookups = [];    // timestamps
 
 function hashOf(normalized) {
@@ -91,6 +98,7 @@ async function availableCents(normalized, hash) {
  * On "covers" the card is remembered on the conversation for book_appointment.
  */
 async function checkCard(from, rawNumber, { sessionTypeId, priceCents }) {
+  const startedAt = Date.now();
   if (isOldGiftCard(rawNumber)) return { status: 'old_system' };
   const normalized = normalizeGiftCard(rawNumber);
   if (normalized.length < MIN_LENGTH) return { status: 'too_short' };
@@ -109,7 +117,7 @@ async function checkCard(from, rawNumber, { sessionTypeId, priceCents }) {
   }
   // Empty, unknown and too low get ONE answer (review, 9 Dec 2026): telling
   // them apart would show someone guessing numbers which ones are real cards.
-  if (!result.balance || result.available - heldCents(hash) < priceCents) return { status: 'unknown', reason: result.balance ? 'not_enough' : 'zero_balance' };
+  if (!result.balance || result.available - heldCents(hash, startedAt) < priceCents) return { status: 'unknown', reason: result.balance ? 'not_enough' : 'zero_balance' };
   conversationService.set(from, {
     giftCard: { number: normalized, hash, last4: last4(normalized), sessionTypeId: Number(sessionTypeId), priceCents, checkedAt: Date.now(), termsShownAt: null },
   });
@@ -130,11 +138,12 @@ function currentCard(from, now = Date.now()) {
  * is saved (or the booking failed).
  */
 async function recheckForBooking(card, priceCents) {
+  const startedAt = Date.now();
   try {
     const { balance, available } = await availableCents(card.number, card.hash);
     // From here to the hold there is no await: check and hold are one step.
     if (!balance) return { ok: false, reason: 'zero_balance' };
-    if (available - heldCents(card.hash) < priceCents) return { ok: false, reason: 'not_enough' };
+    if (available - heldCents(card.hash, startedAt) < priceCents) return { ok: false, reason: 'not_enough' };
     const holdId = nextHold++;
     holds.set(holdId, { hash: card.hash, cents: priceCents, at: Date.now() });
     return { ok: true, holdId };
