@@ -1,5 +1,5 @@
 # Veiligheid
-Laatste check: 2026-11-25, commit 428dc50, scope repo
+Laatste check: 2026-12-09, scope diff (boeken met cadeaubon) op basis van de repo-check van 2026-11-25 (commit 428dc50)
 
 | Cat | Status | Open |
 |---|---|---|
@@ -13,9 +13,19 @@ Laatste check: 2026-11-25, commit 428dc50, scope repo
 - [E9] Moderate meldingen in `qs` (via express) en `uuid` (via node-cron 3). Op te lossen met een express-update en node-cron 4 (major). Wie: Claude, bij de volgende onderhoudsronde.
 - [E2] HTTPS en HSTS worden door de hosting-proxy afgedwongen, niet door de app. Wie: Samuel, check in de proxy-config.
 - [E11] Webchat heeft rate limits per minuut en per dag per IP, geen captcha. Voldoende zolang er geen misbruik is.
+- [B/D9] Een cadeaubon is een toonderbewijs: wie het nummer kent, kan ermee boeken, en bij een no-show gaat het bedrag van die bon af. Dat was online al zo; de bot vraagt het saldo niet hardop en het team krijgt bij elke boeking het telefoonnummer erbij. Wie: Samuel/team, beslissen of dit acceptabel is.
 
 ## Bewuste uitzonderingen
 - [C5] `Math.random` in `public/widget.js` is alleen een fallback-id als de server onbereikbaar is; de server accepteert uitsluitend door hemzelf uitgegeven sessie-id's.
 - [D3] `innerHTML` in `public/widget.js`: alle dynamische tekst gaat door `escHtml`/`escAttr`.
 - [D7] Regexen in `src/agents/reply-guards.js` draaien op modeloutput van beperkte lengte, niet op vrije gebruikersinvoer.
 - [E3] `trust proxy` staat op 1 hop: de app draait achter precies een eigen reverse proxy.
+- [D1] `updateBookingEvent` en `updateBookingByStripeSession` zetten kolomnamen in de SQL, maar elke naam moet een gewone identifier zijn (anders een fout) en de sleutels komen uit de code, niet van gebruikers.
+
+## Diff-check boeken met cadeaubon (2026-12-09)
+Nieuw: check_gift_card vraagt het saldo op in Mindbody (alleen lezen), book_appointment kan met pay_with_gift_card boeken zonder online betaling, kolom booking_events.gift_card_hash. Scanner: niets nieuws in de diff (alleen bekende punten hierboven).
+- [D9] Het saldo komt uit Mindbody, nooit van het model of de gast; book_appointment boekt alleen met een kaart die de server zelf in dit gesprek voor deze behandeling heeft gecheckt, en leest het saldo vlak voor het boeken opnieuw.
+- [D9] Wat al op dezelfde kaart geboekt staat en nog niet is afgeschreven telt mee (gift_card_hash); bij een DB-fout wordt geweigerd. Zonder opgeslagen rij wordt de afspraak teruggedraaid.
+- [E11/D9] Nummers raden: max 3 verschillende kaarten en 10 checks per gesprek per dag, max 100 checks per uur in totaal; het model en de gast krijgen nooit het saldo te zien, alleen "dekt deze behandeling ja/nee". Saldo 0 telt als "weet niet" (Mindbody geeft 0 bij een onbekend nummer). De tellers staan in het geheugen en beginnen opnieuw na een herstart.
+- [D9] De voorwaarden (no-show en annuleren binnen 24 uur worden van de bon afgeschreven) zet de server zelf in de bevestiging; boeken mag alleen als die bevestiging vóór de Confirm-tik verstuurd is.
+- [D3] De nieuwe teammail escapet elke waarde; het kaartnummer in de Mindbody-notitie bestaat alleen uit letters en cijfers (genormaliseerd).

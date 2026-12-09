@@ -1133,8 +1133,25 @@ async function addClientToClass(clientId, classId) {
   });
 }
 
+// ---- Gift cards ----
+
+/**
+ * Remaining balance on a gift card, in cents. Read-only. Mindbody answers an
+ * unknown number with a balance of 0 (checked 9 Dec 2026), so 0 means "empty
+ * OR not a card" — callers must treat it as "cannot tell", never as "valid".
+ */
+async function getGiftCardBalanceCents(barcodeId) {
+  return withRetry(async () => {
+    const headers = await authHeaders();
+    const res = await api.get('/sale/giftcardbalance', { headers, params: { barcodeId } });
+    const n = Number(res.data?.RemainingBalance);
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
+  });
+}
+
 module.exports = {
   RESOURCE_MAP,
+  getGiftCardBalanceCents,
   getServices,
   getSessionTypeNames,
   findClientAppointmentAt,

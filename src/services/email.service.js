@@ -399,4 +399,34 @@ async function sendOpsAlertEmail({ subject, html }) {
   }
 }
 
-module.exports = { sendOpsAlertEmail, sendReleasedNoShowEmail, sendEscalationEmail, sendBookingConfirmationEmail, sendRefundNotificationEmail, sendCancellationNotificationEmail, sendGiftCardRequestEmail, sendRescheduleRequestEmail };
+/**
+ * The bot booked an appointment that the guest pays with a gift card. The
+ * balance was checked, but nothing is redeemed yet: the desk redeems it at the
+ * visit — and also on a no-show or a cancellation inside 24 hours (team
+ * decision, Dec 2026: the guest agreed to that before tapping Confirm).
+ */
+async function sendGiftCardBookedEmail({ customerName, customerPhone, giftCardNumber, serviceName, dateTime, amountCents }) {
+  const toEmail = settings.teamInbox();
+  const euros = `€${((Number(amountCents) || 0) / 100).toFixed(2).replace(/\.00$/, '')}`;
+  const subject = `Gift card booking — redeem ${euros} — ${escapeHtml(customerName || customerPhone)}`;
+  const row = (k, v, last = false) => `<tr><td style="padding:8px; font-weight:bold;${last ? '' : ' border-bottom:1px solid #eee;'}">${k}</td><td style="padding:8px;${last ? '' : ' border-bottom:1px solid #eee;'}">${v}</td></tr>`;
+  const html = `
+    <div style="font-family:Arial,sans-serif; max-width:600px; margin:0 auto;">
+      <h2 style="color:#C43E3E;">Gift card booking (via WhatsApp Bot)</h2>
+      <p>The bot booked this appointment to be paid with a gift card. The balance was checked, but <strong>nothing has been redeemed yet</strong>. Please redeem ${escapeHtml(euros)} from the gift card at the visit — and also if the guest does not show up or cancels inside 24 hours. The guest agreed to this before confirming. The number is also in the appointment note in Mindbody.</p>
+      <table style="border-collapse:collapse; width:100%;">
+        ${row('Customer', escapeHtml(customerName || 'Unknown'))}
+        ${row('Phone', escapeHtml(customerPhone))}
+        ${row('Gift card number', escapeHtml(giftCardNumber))}
+        ${row('Treatment', escapeHtml(serviceName))}
+        ${row('Date / time', escapeHtml(dateTime))}
+        ${row('Amount to redeem', escapeHtml(euros), true)}
+      </table>
+      <p style="color:#888; font-size:12px; margin-top:24px;">Sent automatically by Renessence WhatsApp Bot</p>
+    </div>
+  `;
+  await sendMail({ to: toEmail, subject, html });
+  logger.info('Gift card booking sent to', toEmail);
+}
+
+module.exports = { sendOpsAlertEmail, sendReleasedNoShowEmail, sendEscalationEmail, sendBookingConfirmationEmail, sendRefundNotificationEmail, sendCancellationNotificationEmail, sendGiftCardRequestEmail, sendGiftCardBookedEmail, sendRescheduleRequestEmail };

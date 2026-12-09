@@ -295,6 +295,7 @@ async function initialize() {
       ALTER TABLE queued_team_messages ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
       ALTER TABLE conversation_status ADD COLUMN IF NOT EXISTS reopen_sent_at TIMESTAMPTZ;
       ALTER TABLE booking_events ADD COLUMN IF NOT EXISTS pay_first JSONB;
+      ALTER TABLE booking_events ADD COLUMN IF NOT EXISTS gift_card_hash VARCHAR(64);
       ALTER TABLE conversation_messages ADD COLUMN IF NOT EXISTS campaign_id VARCHAR(64);
     `);
     logger.info('Database migrations applied');
@@ -680,11 +681,11 @@ async function getGuestLanguage(phone) {
 // transient fault produced a permanently untracked live appointment (round-5
 // verify finding). One atomic write, or no row at all (and the caller's
 // no-audit-row rollback handles "no row").
-async function logBookingEvent({ phone, customerName, sessionTypeId, serviceName, status, amountCents, appointmentDate, mindbodyAppointmentId }) {
+async function logBookingEvent({ phone, customerName, sessionTypeId, serviceName, status, amountCents, appointmentDate, mindbodyAppointmentId, giftCardHash = null }) {
   try {
     const result = await pool.query(
-      `INSERT INTO booking_events (phone, customer_name, session_type_id, service_name, status, amount_cents, appointment_date, mindbody_appointment_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [phone, customerName, sessionTypeId, serviceName, status || 'started', amountCents, appointmentDate || null, mindbodyAppointmentId || null]
+      `INSERT INTO booking_events (phone, customer_name, session_type_id, service_name, status, amount_cents, appointment_date, mindbody_appointment_id, gift_card_hash, payment_method) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+      [phone, customerName, sessionTypeId, serviceName, status || 'started', amountCents, appointmentDate || null, mindbodyAppointmentId || null, giftCardHash, giftCardHash ? 'gift_card' : null]
     );
     return result.rows[0].id;
   } catch (err) {
@@ -1136,7 +1137,7 @@ async function tombstoneByAppointment(mindbodyAppointmentId, phone) {
     const result = await pool.query(
       `UPDATE booking_events
        SET status = 'cancelled', cancelled_at = NOW(), cancel_reason = 'insert_unconfirmed'
-       WHERE mindbody_appointment_id = $1 AND status IN ('pending', 'pay_on_location')
+       WHERE mindbody_appointment_id = $1 AND status IN ('pending', 'pay_on_location', 'gift_card')
          AND ($2::text IS NULL OR phone = $2)
        RETURNING id`,
       [parseInt(mindbodyAppointmentId, 10), phone || null]
@@ -1879,7 +1880,23 @@ async function query(text, params) {
   return pool.query(text, params);
 }
 
+// Gift-card bookings that are booked but not yet redeemed at the desk: their
+// amount is still on the card in Mindbody, so it must count as spoken for —
+// or one €100 card books three massages. Only appointments from today on:
+// once the day has passed the desk has redeemed (or charged the no-show).
+// Throws on a DB error: the caller must refuse, never assume "nothing booked".
+async function getGiftCardReservedCents(giftCardHash) {
+  const r = await pool.query(
+    `SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM booking_events
+     WHERE gift_card_hash = $1 AND status = 'gift_card'
+       AND appointment_date >= date_trunc('day', NOW())`,
+    [giftCardHash]
+  );
+  return Number(r.rows[0]?.cents) || 0;
+}
+
 module.exports = {
+  getGiftCardReservedCents,
   insertPayFirstRow, mergePayFirst, getPayFirstRowsForPhone, getActivePayFirstHolds, getPayFirstRowBySession,
   claimPayFirst, getPayFirstRowsForSweep, getBookingEventByPaymentIntent,
   flagQueueFailure, clearQueueFailure, QUEUE_FAIL_REASON,
