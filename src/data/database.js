@@ -1882,14 +1882,18 @@ async function query(text, params) {
 
 // Gift-card bookings that are booked but not yet redeemed at the desk: their
 // amount is still on the card in Mindbody, so it must count as spoken for —
-// or one €100 card books three massages. Only appointments from today on:
-// once the day has passed the desk has redeemed (or charged the no-show).
+// or one €100 card books three massages. We can't see when the desk redeems,
+// so a booking counts until 3 days after its date (time for the desk to
+// redeem a no-show), and a late cancel (gift_card_owed) for 14 days after
+// it was cancelled (review, 9 Dec 2026). Erring this way only sends a guest
+// to the team; the other way would let a card pay twice.
 // Throws on a DB error: the caller must refuse, never assume "nothing booked".
 async function getGiftCardReservedCents(giftCardHash) {
   const r = await pool.query(
     `SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM booking_events
-     WHERE gift_card_hash = $1 AND status = 'gift_card'
-       AND appointment_date >= date_trunc('day', NOW())`,
+     WHERE gift_card_hash = $1
+       AND ((status = 'gift_card' AND appointment_date >= date_trunc('day', NOW()) - INTERVAL '3 days')
+         OR (status = 'gift_card_owed' AND cancelled_at >= NOW() - INTERVAL '14 days'))`,
     [giftCardHash]
   );
   return Number(r.rows[0]?.cents) || 0;

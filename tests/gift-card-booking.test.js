@@ -120,11 +120,13 @@ describe('check_gift_card', () => {
     expect(giftCards.currentCard(PHONE)).toBeNull();
   });
 
-  test('not enough for this treatment → the team', async () => {
+  test('too low gets exactly the same answer as unknown/empty (no validity oracle)', async () => {
     mindbody.getGiftCardBalanceCents.mockResolvedValue(price(MASSAGE_60) - 1);
-    const r = await toolCheckGiftCard(PHONE, { gift_card_number: CARD, session_type_id: MASSAGE_60 });
-    expect(r.covers).toBe(false);
-    expect(r.message).toMatch(/not enough/);
+    const low = await toolCheckGiftCard(PHONE, { gift_card_number: CARD, session_type_id: MASSAGE_60 });
+    mindbody.getGiftCardBalanceCents.mockResolvedValue(0);
+    const unknown = await toolCheckGiftCard(PHONE, { gift_card_number: '999999999', session_type_id: MASSAGE_60 });
+    expect(low.covers).toBe(false);
+    expect(low).toEqual(unknown);
   });
 
   test('an amount already booked on the card and not redeemed counts as spoken for', async () => {
@@ -242,6 +244,19 @@ describe('book_appointment with pay_with_gift_card', () => {
     expect(mindbody.addAppointment).not.toHaveBeenCalled();
   });
 
+  test('two bookings on the same card at the same moment: only one gets the balance', async () => {
+    mindbody.getGiftCardBalanceCents.mockResolvedValue(price(MASSAGE_60) + 1000);
+    const card = { number: '123456789012', hash: giftCards.hashOf('123456789012') };
+    const [a, b] = await Promise.all([
+      giftCards.recheckForBooking(card, price(MASSAGE_60)),
+      giftCards.recheckForBooking(card, price(MASSAGE_60)),
+    ]);
+    expect([a.ok, b.ok].sort()).toEqual([false, true]);
+    // Once the winner's row is saved its hold goes; the DB then counts it.
+    giftCards.releaseHold(a.holdId || b.holdId);
+    expect((await giftCards.recheckForBooking(card, price(MASSAGE_60))).ok).toBe(true);
+  });
+
   test('a DB error on the reserved amount refuses instead of assuming nothing is booked', async () => {
     await checkedShownConfirmed();
     db.getGiftCardReservedCents.mockRejectedValue(new Error('db down'));
@@ -288,8 +303,9 @@ describe('cancelling a gift-card booking', () => {
     return toolCancelAppointments(PHONE, { appointment_ids: [5501] });
   };
 
-  test('inside 24 hours: the team is told to redeem the card', async () => {
+  test('inside 24 hours: the team is told to redeem the card, and the amount stays held on the card', async () => {
     const r = await cancelIt('2026-12-10T18:00:00');
+    expect(db.query).toHaveBeenCalledWith(expect.stringMatching(/UPDATE booking_events SET status = \$2/), [5501, 'gift_card_owed']);
     expect(r.cancelled).toEqual([5501]);
     expect(db.markConversationEscalated).toHaveBeenCalledWith(PHONE, expect.stringMatching(/Gift-card booking cancelled inside 24h.*redeem €130 from the gift card/));
     expect(email.sendCancellationNotificationEmail).toHaveBeenCalledWith(expect.objectContaining({ statusNote: expect.stringMatching(/GIFT CARD.*redeem €130/) }));
@@ -297,6 +313,7 @@ describe('cancelling a gift-card booking', () => {
 
   test('in time: nothing to redeem', async () => {
     await cancelIt('2026-12-18T14:00:00');
+    expect(db.query).toHaveBeenCalledWith(expect.stringMatching(/UPDATE booking_events SET status = \$2/), [5501, 'cancelled']);
     expect(email.sendCancellationNotificationEmail).toHaveBeenCalledWith(expect.objectContaining({ statusNote: expect.stringMatching(/cancelled in time: nothing to redeem/) }));
   });
 });

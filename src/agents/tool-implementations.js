@@ -2021,6 +2021,9 @@ async function toolBookAppointment(from, { session_type_id, start_date_time, sta
     return started;
   }
 
+  // The hold below is released once the booking row is saved; on a failed
+  // booking it simply expires after two minutes (erring on "card in use").
+  let giftHoldId = null;
   // Read the card's balance again right before booking and subtract what is
   // already booked on it: the check may be an hour old, or the card may have
   // been used since (another chat, the desk, an earlier booking here).
@@ -2029,8 +2032,9 @@ async function toolBookAppointment(from, { session_type_id, start_date_time, sta
     const re = priceNow ? await giftCards.recheckForBooking(giftCard, priceNow) : { ok: false, reason: 'no_price' };
     if (!re.ok) {
       logger.warn(`[${from}] gift-card booking refused at recheck: ${re.reason}`);
-      return GIFT_CARD_TO_TEAM(re.reason === 'not_enough' ? 'balance not enough anymore' : 'balance could not be confirmed');
+      return GIFT_CARD_TO_TEAM('the card could not be confirmed to cover it');
     }
+    giftHoldId = re.holdId;
   }
 
   // 2. Book appointment — extract Mindbody error message on failure
@@ -2158,6 +2162,8 @@ async function toolBookAppointment(from, { session_type_id, start_date_time, sta
     mindbodyAppointmentId: appointment.Id,
     giftCardHash: giftCard ? giftCard.hash : null,
   });
+  // The row (if saved) now holds the amount on the card.
+  giftCards.releaseHold(giftHoldId);
   // A gift-card booking needs its row too: the row is what marks the amount
   // as spoken for on the card, so without it the card could pay twice.
   if (!bookingEventId && (!payOnLocation || giftCard) && !skip_payment) {
@@ -3161,9 +3167,13 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
           logger.warn('Stripe session cancel error:', err.message)
         );
 
+        // A gift-card booking cancelled inside 24h is still owed from the card:
+        // it keeps counting as spoken for on that card (gift_card_owed), or
+        // the guest could rebook the same balance before the desk redeems it.
+        const cancelStatus = giftRow && chargedInFull ? 'gift_card_owed' : 'cancelled';
         db.query(
-          `UPDATE booking_events SET status = 'cancelled', cancelled_at = NOW(), cancel_reason = 'customer' WHERE mindbody_appointment_id = $1`,
-          [id]
+          `UPDATE booking_events SET status = $2, cancelled_at = NOW(), cancel_reason = 'customer' WHERE mindbody_appointment_id = $1`,
+          [id, cancelStatus]
         ).catch(err => logger.error('DB cancel log:', err.message));
 
         // Drop the cancelled appointment from the in-progress cart so a later
@@ -3650,14 +3660,12 @@ async function toolCheckGiftCard(from, { gift_card_number, session_type_id }) {
         covers: true,
         message: 'The gift card covers this treatment. Continue the NORMAL booking flow for this treatment (day → check_availability → time). The confirmation summary uses the buttons [{"id":"confirm_booking","title":"Confirm"},{"id":"cancel_booking","title":"Cancel"}] and does NOT mention online payment or a payment link; the server adds the gift-card terms line itself. After the Confirm tap call book_appointment with pay_with_gift_card: true. Never tell the customer the balance or any amount left on the card — only that it covers this treatment.',
       };
-    case 'not_enough':
-      return { is_old_system: false, covers: false, message: `The balance on this card is not enough for this treatment (never state the balance). Tell the customer kindly; our team can help them combine the card with another payment. ${toTeam}` };
     case 'too_short':
       return { is_old_system: false, covers: false, message: 'That does not look like a full gift-card number. Ask the customer to send the complete number exactly as it is on the card.' };
     case 'limit':
       return { is_old_system: false, covers: false, message: `The assistant can't check more gift cards in this chat right now. ${toTeam}` };
     default:
-      return { is_old_system: false, covers: false, message: `The balance on this card could not be confirmed online (this happens with some cards — do NOT say the card is invalid or empty). ${toTeam}` };
+      return { is_old_system: false, covers: false, message: `It could not be confirmed online that this card covers this treatment (do NOT say the card is invalid, empty or too low — you don't know which). Tell the customer kindly that our team will arrange it with their gift card. ${toTeam}` };
   }
 }
 

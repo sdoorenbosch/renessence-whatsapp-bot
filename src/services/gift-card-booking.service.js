@@ -34,6 +34,23 @@ const HOUR_MS = 60 * 60 * 1000;
 const CHECK_VALID_MS = 60 * 60 * 1000;
 
 const perChat = new Map(); // from -> [{ at, hash }]
+// Bookings between "balance re-read" and "row saved": two chats booking on the
+// same card at the same moment must not both see the full balance (review,
+// 9 Dec 2026). Check-and-hold happens without an await in between, so it is
+// atomic in this single process; a hold is released once the booking row
+// exists (it then counts in the DB) and expires on its own as a safety net.
+const HOLD_MS = 2 * 60 * 1000;
+const holds = new Map(); // id -> { hash, cents, at }
+let nextHold = 1;
+function heldCents(hash, now = Date.now()) {
+  let sum = 0;
+  for (const [id, h] of holds) {
+    if (now - h.at > HOLD_MS) { holds.delete(id); continue; }
+    if (h.hash === hash) sum += h.cents;
+  }
+  return sum;
+}
+function releaseHold(id) { if (id) holds.delete(id); }
 let globalLookups = [];    // timestamps
 
 function hashOf(normalized) {
@@ -90,8 +107,9 @@ async function checkCard(from, rawNumber, { sessionTypeId, priceCents }) {
     logger.error(`[${from}] gift-card balance check failed:`, err.message);
     return { status: 'unknown', reason: 'lookup_failed' };
   }
-  if (!result.balance) return { status: 'unknown', reason: 'zero_balance' };
-  if (result.available < priceCents) return { status: 'not_enough' };
+  // Empty, unknown and too low get ONE answer (review, 9 Dec 2026): telling
+  // them apart would show someone guessing numbers which ones are real cards.
+  if (!result.balance || result.available - heldCents(hash) < priceCents) return { status: 'unknown', reason: result.balance ? 'not_enough' : 'zero_balance' };
   conversationService.set(from, {
     giftCard: { number: normalized, hash, last4: last4(normalized), sessionTypeId: Number(sessionTypeId), priceCents, checkedAt: Date.now(), termsShownAt: null },
   });
@@ -106,15 +124,20 @@ function currentCard(from, now = Date.now()) {
 }
 
 /**
- * Right before booking: read the balance again and subtract what is booked on
- * the card. Never throws: { ok } or { ok: false, reason }.
+ * Right before booking: read the balance again, subtract what is booked or
+ * being booked on the card, and hold the amount. Never throws: { ok, holdId }
+ * or { ok: false, reason }. The caller releases the hold once the booking row
+ * is saved (or the booking failed).
  */
 async function recheckForBooking(card, priceCents) {
   try {
     const { balance, available } = await availableCents(card.number, card.hash);
+    // From here to the hold there is no await: check and hold are one step.
     if (!balance) return { ok: false, reason: 'zero_balance' };
-    if (available < priceCents) return { ok: false, reason: 'not_enough' };
-    return { ok: true };
+    if (available - heldCents(card.hash) < priceCents) return { ok: false, reason: 'not_enough' };
+    const holdId = nextHold++;
+    holds.set(holdId, { hash: card.hash, cents: priceCents, at: Date.now() });
+    return { ok: true, holdId };
   } catch (err) {
     logger.error('gift-card recheck before booking failed:', err.message);
     return { ok: false, reason: 'lookup_failed' };
@@ -128,9 +151,9 @@ const TERMS = {
 const termsText = (lang) => (lang === 'nl' ? TERMS.nl : TERMS.en);
 const hasTerms = (text) => Object.values(TERMS).some(t => String(text || '').includes(t));
 
-function _reset() { perChat.clear(); globalLookups = []; }
+function _reset() { perChat.clear(); globalLookups = []; holds.clear(); }
 
 module.exports = {
-  checkCard, currentCard, recheckForBooking, termsText, hasTerms, hashOf,
+  checkCard, currentCard, recheckForBooking, releaseHold, termsText, hasTerms, hashOf,
   PER_CHAT_CARDS, PER_CHAT_LOOKUPS, GLOBAL_LOOKUPS_PER_HOUR, CHECK_VALID_MS, _reset,
 };
