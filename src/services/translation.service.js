@@ -5,6 +5,7 @@
  */
 const OpenAI = require('openai');
 const config = require('../config');
+const { SMALL_MODEL, tokenParams } = require('../config/model-params');
 
 const LANGUAGE_NAMES = { en: 'English', nl: 'Dutch' };
 const MAX_CHARS = 4000;
@@ -28,9 +29,9 @@ async function translate(text, target, deps = {}) {
   if (input.length > MAX_CHARS) throw new Error(`Text too long to translate (max ${MAX_CHARS} characters)`);
 
   const res = await (deps.client || getClient()).chat.completions.create({
-    model: 'gpt-4o-mini',
+    model: SMALL_MODEL,
     temperature: 0,
-    max_tokens: 1500,
+    ...tokenParams(SMALL_MODEL, 1500),
     messages: [
       {
         role: 'system',

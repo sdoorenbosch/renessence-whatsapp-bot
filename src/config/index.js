@@ -34,7 +34,8 @@ module.exports = {
 
   // OpenAI
   OPENAI_API_KEY: process.env.OPENAI_API_KEY,
-  OPENAI_MODEL: process.env.OPENAI_MODEL || 'gpt-4o',
+  // gpt-4o is shut down on 14 Jan 2027; see src/config/model-params.js.
+  OPENAI_MODEL: process.env.OPENAI_MODEL || require('./model-params').DEFAULT_AGENT_MODEL,
 
   // Stripe
   STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,

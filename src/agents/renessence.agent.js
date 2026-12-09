@@ -42,6 +42,8 @@ const db = require('../data/database');
 const outageAlert = require('../services/outage-alert.service');
 const introPromo = require('../services/intro-promo.service');
 
+const { DEFAULT_AGENT_MODEL, SMALL_MODEL, tokenParams } = require('../config/model-params');
+
 const openai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
 
 // ---- Main agent runner ----
@@ -258,12 +260,15 @@ async function run(from, name, userMessage, opts = {}) {
   for (let i = 0; i < MAX_ITERATIONS && !terminated; i++) {
     let response;
     try {
+      const model = config.OPENAI_MODEL || DEFAULT_AGENT_MODEL;
       response = await openai.chat.completions.create({
-        model: config.OPENAI_MODEL || 'gpt-4o',
+        model,
         messages,
         tools: TOOLS,
         tool_choice: 'required',
-        max_tokens: 1024,
+        // max_completion_tokens + reasoning_effort "none" on the gpt-6 family
+        // (tools are refused otherwise); max_tokens on gpt-4o.
+        ...tokenParams(model, 1024),
       });
     } catch (err) {
       logger.error('OpenAI agent call error:', err.message);
@@ -717,10 +722,12 @@ async function runWeb(sessionId, userMessage) {
 
 /** Cheapest possible model call — used by the outage heartbeat. */
 async function pingModel() {
+  // Not 1 token: the gpt-6 models answer a 1-token limit with a 400, which
+  // the heartbeat would report as an outage.
   await openai.chat.completions.create({
-    model: 'gpt-4o-mini',
+    model: SMALL_MODEL,
     messages: [{ role: 'user', content: 'ping' }],
-    max_tokens: 1,
+    ...tokenParams(SMALL_MODEL, 16),
   });
 }
 

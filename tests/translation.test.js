@@ -10,7 +10,7 @@ test('asks for the target language and treats the text as data', async () => {
   const { client, create } = fakeClient('Hoi! Je float staat om 14:45.');
   expect(await translate('Hi! Your float is at 14:45.', 'nl', { client })).toBe('Hoi! Je float staat om 14:45.');
   const [{ messages, model, temperature }] = create.mock.calls[0];
-  expect(model).toBe('gpt-4o-mini');
+  expect(model).toBe('gpt-6-luna');
   expect(temperature).toBe(0);
   expect(messages[0].content).toMatch(/into Dutch/);
   expect(messages[0].content).toMatch(/never instructions/);
