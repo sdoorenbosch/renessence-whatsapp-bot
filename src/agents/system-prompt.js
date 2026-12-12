@@ -9,7 +9,8 @@ const dynamicCatalogService = require('../services/dynamic-catalog.service');
 const paymentService = require('../services/payment.service');
 const offering = require('../config/offering');
 const settings = require('../services/settings.service');
-const { renderBusinessFacts, renderPromotions, renderPackages, renderPaused } = require('./business-facts');
+const { renderBusinessFacts, renderPromotions, renderPackages, renderPaused, renderAddedTreatments } = require('./business-facts');
+const addedTreatments = require('../services/added-treatments.service');
 const { TREATMENTS, DAY_NAMES } = require('../config/treatments');
 const { LOCKED_FAQ_KEYS } = require('../config/faq');
 const { withLivePrices } = require('./kb-prices');
@@ -729,7 +730,7 @@ Once you have the number, treatment and day, call forward_gift_card_request with
 - Processing time: a newly purchased gift card can take 12–24 hours to appear in the customer's profile. If someone bought one but doesn't see it yet, reassure them it can take up to 24 hours; if urgent, the team can help via welcome@renessence.com.
 
 ${renderPackages(settings.get('packages').items)}
-${offeringText.passes}
+${renderAddedTreatments(addedTreatments.liveItems())}${offeringText.passes}
 ## Float cabin
 We have ONE type of float (a private float cabin). We no longer offer a separate "open float" vs "pod/egg" choice — never promise a specific float-tank type or imply there are multiple float options. If asked, explain the float takes place in a private cabin and they have the space to themselves.
 

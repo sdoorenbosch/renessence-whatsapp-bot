@@ -1,7 +1,7 @@
 # Veiligheid
-Laatste check: 2026-12-10, commit 4d19bfc + branch new-facials-men (nieuwe facials en Stress & Muscle Release for Men), scope diff
+Laatste check: 2026-12-12, commit 6a3a58c + branch dashboard-add-treatments (team voegt treatments toe via het dashboard), scope diff
 
-Diff-check 2026-12-10: alleen catalogus, prijzen, prompt en kennisbank. Geen nieuwe routes, tabellen of geheimen. De vier nieuwe sessietypes zijn pay-first: Mindbody boekt pas na Stripe-betaling, het bedrag komt uit PRICE_MAP en de bestaande server-side guards (Confirm-tap, aangeboden tijden) gelden ongewijzigd. Scanner-hits zijn allemaal de bekende uitzonderingen hieronder.
+Diff-check 2026-12-12: nieuwe settings-sectie `added_treatments` en twee routes onder `/api/dashboard` (achter de bestaande Bearer-check): `GET /added-treatments/candidates` (alleen-lezen uit Mindbody) en `POST /added-treatments/check` (vraagt ook het edit-wachtwoord, constant-time vergeleken; boekt, stuurt en rekent niets). Alles wat het team invult gaat door de server-validator (prijs €1 tot €1000 in hele euro, WhatsApp-limieten, geen bestaande treatment overschrijven, eerst-betalen vereist een kamer). Een concept is voor gasten niet te checken of te boeken (ook niet tijdens de check). Bedragen komen nog steeds uit PRICE_MAP. Scanner: alleen de bekende uitzonderingen.
 
 | Cat | Status | Open |
 |---|---|---|
@@ -17,6 +17,8 @@ Diff-check 2026-12-10: alleen catalogus, prijzen, prompt en kennisbank. Geen nie
 - [E11] Webchat heeft rate limits per minuut en per dag per IP, geen captcha. Voldoende zolang er geen misbruik is.
 
 ## Bewuste uitzonderingen
+- [D9] De teksten "What the bot should know" en "Not for" van toegevoegde treatments gaan letterlijk de systeemprompt in. Alleen teamleden met het edit-wachtwoord kunnen ze schrijven, net als FAQ en promoties; ze kunnen geen geld of boekingen sturen, want die guards zitten in code.
+- [B7] "Go live" vereist server-side geen geslaagde check (de wizard wel). Bewust: de validator bewaakt wat gevaarlijk is, de check is een gemakshulp.
 - [C5] `Math.random` in `public/widget.js` is alleen een fallback-id als de server onbereikbaar is; de server accepteert uitsluitend door hemzelf uitgegeven sessie-id's.
 - [D3] `innerHTML` in `public/widget.js`: alle dynamische tekst gaat door `escHtml`/`escAttr`.
 - [D7] Regexen in `src/agents/reply-guards.js` draaien op modeloutput van beperkte lengte, niet op vrije gebruikersinvoer.

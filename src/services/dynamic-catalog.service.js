@@ -22,6 +22,9 @@
 
 const { PRICE_MAP } = require('./payment.service');
 const settings = require('./settings.service');
+// Registers the team's added treatments in the price/room/time maps; required
+// here so its settings listener runs before this module's rebuild.
+const addedTreatments = require('./added-treatments.service');
 const { SERVICE_NAMES } = require('../config/prices');
 const { TREATMENTS, MENU_ROWS, DAY_NAMES } = require('../config/treatments');
 
@@ -287,7 +290,43 @@ function buildGroups(priceOf = livePrice, treatments = settings.get('treatments'
       isClass: true,
     },
   ];
+  withAddedTreatments(groups, eurRange);
   return withTreatmentSettings(groups, treatments, eurRange);
+}
+
+/**
+ * Treatments the team added in the dashboard (live and not paused): their own
+ * row in the first list, a row that opens a group list ("Beauty"), or a row in
+ * the Massages or Facials list. Every one also gets a hidden entry, so a tap
+ * on it resolves to its session type. Drafts stay out of the menu.
+ */
+function withAddedTreatments(groups, eurRange) {
+  const items = addedTreatments.liveItems();
+  const sub = (i) => ({ id: `svc_${i.id}`, label: i.name, desc: [`${eurRange(i.id)} · ${i.minutes} min`, i.note].filter(Boolean).join(' · ').slice(0, 72), sessionTypeIds: [i.id] });
+  const byGroupName = new Map();
+  for (const i of items) {
+    groups.push({ id: `svc_${i.id}`, category: '_hidden', display: i.name, description: `${eurRange(i.id)} · ${i.minutes} min`, sessionTypeIds: [i.id] });
+    if (i.menu === 'row') {
+      groups.push({ id: `svc_${i.id}`, category: 'Treatments', display: i.name, description: [eurRange(i.id), i.note || `${i.minutes} min`].join(' · '), sessionTypeIds: [i.id] });
+    } else if (i.menu === 'massages' || i.menu === 'facials') {
+      const parent = groups.find(g => g.id === `svc_${i.menu}`);
+      if (parent) { parent.subOptions.push(sub(i)); parent.sessionTypeIds.push(i.id); }
+    } else {
+      if (!byGroupName.has(i.groupName)) byGroupName.set(i.groupName, []);
+      byGroupName.get(i.groupName).push(i);
+    }
+  }
+  for (const [name, list] of byGroupName) {
+    const ids = list.map(i => i.id);
+    groups.push({
+      id: `svc_grp_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
+      category: 'Treatments',
+      display: name,
+      description: [eurRange(...ids), list.map(i => i.name).join(' · ')].join(' · '),
+      sessionTypeIds: ids,
+      subOptions: list.map(sub),
+    });
+  }
 }
 
 /**
@@ -361,7 +400,7 @@ function rebuild() {
 // (it registered earlier, when this module required it).
 let builtFor = null;
 settings.onChange(() => {
-  const key = JSON.stringify([PRICE_MAP, settings.get('treatments')]);
+  const key = JSON.stringify([PRICE_MAP, settings.get('treatments'), settings.get('added_treatments')]);
   if (key === builtFor) return;
   rebuild();
   builtFor = key;
