@@ -91,6 +91,28 @@ function renderPackages(items) {
   return lines.join('\n') + '\n';
 }
 
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * Treatments the team added in the dashboard (live ones only): what each is,
+ * so the bot can describe and book it like a built-in one. Nothing when none.
+ */
+function renderAddedTreatments(items) {
+  if (!items.length) return '';
+  const lines = [
+    '## Treatments added by the team',
+    'Written by the Renessence team in the dashboard. Describe these only from what is written here; they are booked like every other treatment (check_availability, then book_appointment with the session type).',
+  ];
+  for (const i of items) {
+    const pay = i.payment === 'first'
+      ? 'paid online BEFORE it is booked (a pay-first treatment: book_appointment returns payFirst, follow "Pay-first treatments")'
+      : 'booked straight away and paid at reception';
+    const days = i.days.length ? ` Only on ${i.days.map(d => `${WEEKDAY_NAMES[d]}s`).join(', ')}.` : '';
+    lines.push(`- **${i.name}** (session type ${i.id}): €${i.priceCents / 100}, ${i.minutes} min, ${pay}.${days} ${i.about}${i.notFor ? ` Not for / to know: ${i.notFor}` : ''}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
 /** Treatments the team paused: nothing when none are. */
 function renderPaused(names) {
   if (!names.length) return '';
@@ -99,4 +121,4 @@ Paused for now — never offer, check or book them; if a guest asks, say it is t
 `;
 }
 
-module.exports = { renderBusinessFacts, renderPromotions, renderPackages, renderPaused, weeklyHours, longDate };
+module.exports = { renderBusinessFacts, renderPromotions, renderPackages, renderPaused, renderAddedTreatments, weeklyHours, longDate };

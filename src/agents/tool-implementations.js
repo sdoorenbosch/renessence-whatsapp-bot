@@ -181,7 +181,10 @@ function weekdayMismatch(named, days) {
 /** The day(s) of a check_availability result in both languages: the model writes a day by copying one of these. */
 const dayList = (dates) => dates.map(d => ({ date: d, label: dayLabel(d, 'en'), labelNl: dayLabel(d, 'nl') }));
 
-async function toolCheckAvailability(from, { session_type_ids, start_date, end_date, part_of_day, weekday }) {
+// opts.draftId: the dashboard's check of a treatment the team is adding
+// (added-treatments.service.js) may look at that one draft; guests never pass it.
+async function toolCheckAvailability(from, { session_type_ids, start_date, end_date, part_of_day, weekday }, opts = {}) {
+  const pausedFor = (id) => (opts.draftId && Number(id) === opts.draftId ? null : settings.pausedTreatment(id));
   // Discontinued treatments never reach Mindbody: drop their IDs, and if
   // nothing else was asked for, answer with the removed-from-menu message.
   const discontinued = session_type_ids.filter(id => DISCONTINUED_SESSION_TYPES.has(Number(id)));
@@ -192,10 +195,10 @@ async function toolCheckAvailability(from, { session_type_ids, start_date, end_d
     }
   }
   // Paused by the team: same, with their own message.
-  const paused = session_type_ids.filter(id => settings.pausedTreatment(id));
+  const paused = session_type_ids.filter(id => pausedFor(id));
   if (paused.length > 0) {
-    session_type_ids = session_type_ids.filter(id => !settings.pausedTreatment(id));
-    if (session_type_ids.length === 0) return pausedResult(settings.pausedTreatment(paused[0]));
+    session_type_ids = session_type_ids.filter(id => !pausedFor(id));
+    if (session_type_ids.length === 0) return pausedResult(pausedFor(paused[0]));
   }
 
   // The weekday check (see weekdayMismatch). A range that does contain the

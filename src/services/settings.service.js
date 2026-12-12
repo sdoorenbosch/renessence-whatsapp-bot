@@ -26,9 +26,10 @@ const { DEFAULT_MEMBERSHIPS } = require('../config/offering');
 const { DEFAULT_PACKAGES } = require('../config/default-packages');
 const { TREATMENTS, MENU_ROWS, DEFAULT_TREATMENTS } = require('../config/treatments');
 const { DEFAULT_FAQ, LOCKED_FAQ_KEYS, faqKey } = require('../config/faq');
+const added = require('../config/added-treatments');
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-const EDITABLE_SECTIONS = ['hours', 'closures', 'notices', 'contact', 'promotions', 'prices', 'memberships', 'packages', 'treatments', 'faq', 'behaviour'];
+const EDITABLE_SECTIONS = ['hours', 'closures', 'notices', 'contact', 'promotions', 'prices', 'memberships', 'packages', 'treatments', 'added_treatments', 'faq', 'behaviour'];
 const RELOAD_MS = 60 * 1000;
 
 function parseKbHours(text) {
@@ -58,6 +59,7 @@ const DEFAULTS = {
   memberships: DEFAULT_MEMBERSHIPS,
   packages: { items: DEFAULT_PACKAGES },
   treatments: DEFAULT_TREATMENTS,
+  added_treatments: added.DEFAULT_ADDED_TREATMENTS,
   faq: DEFAULT_FAQ,
   // Today's env values, so nothing changes until the team saves this section.
   behaviour: {
@@ -331,6 +333,67 @@ const VALIDATORS = {
     return { value: { items, menu } };
   },
 
+  added_treatments(v) {
+    const list = Array.isArray(v?.items) ? v.items : null;
+    if (!list) return { error: 'The added treatments are missing.' };
+    if (list.length > 40) return { error: 'At most 40 added treatments.' };
+    const items = [];
+    const ids = new Set();
+    for (const [i, it] of list.entries()) {
+      const id = Number(it?.id);
+      const label = cleanText(it?.name, 100) || `Treatment ${i + 1}`;
+      if (!Number.isInteger(id) || id < 1 || id > 999999) return { error: `${label}: pick the treatment from Mindbody.` };
+      if (added.BUILT_IN_IDS.has(id)) return { error: `${label}: this Mindbody treatment is already in the bot.` };
+      if (ids.has(id)) return { error: `${label}: this Mindbody treatment is in the list twice.` };
+      ids.add(id);
+      const name = cleanText(it.name, 100);
+      if (name.length < 2 || name.length > 24) return { error: `${label}: the menu name must be 2 to 24 characters (WhatsApp's limit).` };
+      const note = cleanText(it.note, 200);
+      // The price goes in front ("€1000 · "), within WhatsApp's 72.
+      if (note.length > 59) return { error: `${name}: the note can be at most 59 characters — with the price in front WhatsApp shows 72.` };
+      const priceCents = it.priceCents;
+      if (!Number.isInteger(priceCents) || priceCents % 100 !== 0) return { error: `${name}: the price must be whole euros.` };
+      if (priceCents < 100 || priceCents > 100000) return { error: `${name}: the price must be between €1 and €1000.` };
+      const minutes = it.minutes;
+      if (!Number.isInteger(minutes) || minutes < 5 || minutes > 480) return { error: `${name}: the length must be 5 to 480 minutes.` };
+      const blockMinutes = it.blockMinutes == null ? minutes : it.blockMinutes;
+      if (!Number.isInteger(blockMinutes) || blockMinutes < minutes || blockMinutes > 600) return { error: `${name}: the time in Mindbody must be at least the treatment's own length.` };
+      if (!added.MENU_PLACES.includes(it.menu)) return { error: `${name}: choose where it goes in the menu.` };
+      const groupName = it.menu === 'group' ? (cleanText(it.groupName, 100) || added.DEFAULT_GROUP_NAME) : null;
+      if (groupName && (groupName.length < 2 || groupName.length > 24)) return { error: `${name}: the group name must be 2 to 24 characters.` };
+      if (!added.PAYMENTS.includes(it.payment)) return { error: `${name}: choose how guests pay.` };
+      const rooms = Array.isArray(it.rooms) ? [...new Set(it.rooms)] : [];
+      if (rooms.length > 10 || rooms.some(r => !Number.isInteger(r) || r < 1)) return { error: `${name}: pick the rooms from the list.` };
+      // Pay-first holds a room while the guest pays (pay-first.service pickRoom):
+      // without one, two guests could pay for the same slot.
+      if (it.payment === 'first' && !rooms.length) return { error: `${name}: a treatment paid online first needs at least one room.` };
+      if (!added.TIMES.includes(it.times)) return { error: `${name}: choose the start times.` };
+      let fixedTimes = [];
+      if (it.times === 'fixed') {
+        fixedTimes = Array.isArray(it.fixedTimes) ? [...new Set(it.fixedTimes.map(t => cleanText(t, 5)))].sort() : [];
+        if (!fixedTimes.length || fixedTimes.length > 30 || fixedTimes.some(t => !TIME.test(t))) return { error: `${name}: enter the fixed start times as HH:MM (at most 30).` };
+      }
+      const days = Array.isArray(it.days) ? [...new Set(it.days)] : [];
+      if (days.some(d => !Number.isInteger(d) || d < 0 || d > 6)) return { error: `${name}: pick the days from Monday to Sunday.` };
+      const about = cleanText(it.about, 1500);
+      if (about.length < 10) return { error: `${name}: tell the bot in a sentence or two what the treatment is.` };
+      items.push({
+        id, mindbodyName: cleanText(it.mindbodyName, 120), name, note, priceCents, minutes, blockMinutes,
+        menu: it.menu, groupName, payment: it.payment, rooms, times: it.times, fixedTimes,
+        days: days.length === 7 ? [] : days.sort(), about, notFor: cleanText(it.notFor, 500),
+        live: it.live === true, paused: it.paused === true,
+      });
+    }
+    const use = added.menuUse(items);
+    const max = added.WHATSAPP_MAX_ROWS;
+    if (use.first > max) return { error: `The first WhatsApp list would have ${use.first} rows; WhatsApp shows at most ${max}. Put a treatment in a group or under Massages/Facials.` };
+    if (use.massages > max) return { error: `The Massages list would have ${use.massages} rows; WhatsApp shows at most ${max}.` };
+    if (use.facials > max) return { error: `The Facials list would have ${use.facials} rows; WhatsApp shows at most ${max}.` };
+    const full = Object.entries(use.groups).find(([, n]) => n > max);
+    if (full) return { error: `The ${full[0]} list would have ${full[1]} rows; WhatsApp shows at most ${max}.` };
+    return { value: { items } };
+  },
+
   faq(v) {
     const items = Array.isArray(v?.items) ? v.items : null;
     if (!items) return { error: 'The FAQ is missing.' };
@@ -475,6 +538,7 @@ const META = {
     groups: [...TREATMENTS.map(t => ({ name: t.name, ids: t.ids })), { name: 'Add-ons', ids: [30] }],
   }),
   treatments: () => ({ treatments: TREATMENTS, menuRows: MENU_ROWS }),
+  added_treatments: () => ({ builtInRows: added.BUILT_IN_ROWS, maxRows: added.WHATSAPP_MAX_ROWS, defaultGroupName: added.DEFAULT_GROUP_NAME }),
   behaviour: () => ({ paymentWindowMinutes: Math.max(31, parseInt(process.env.PAYMENT_TIMEOUT_MINUTES || '31', 10) || 31) }),
 };
 
@@ -560,13 +624,30 @@ const hasSaved = (section, now = new Date()) => !!currentRow(section, now);
 /** The paused treatment a session type belongs to, or null. */
 function pausedTreatment(sessionTypeId, now = new Date()) {
   const items = get('treatments', now).items;
-  return TREATMENTS.find(t => t.ids.includes(Number(sessionTypeId)) && items[t.key]?.paused) || null;
+  const builtIn = TREATMENTS.find(t => t.ids.includes(Number(sessionTypeId)) && items[t.key]?.paused);
+  if (builtIn) return builtIn;
+  // A treatment the team added but hasn't put live (a draft, or live only
+  // from a later date) is registered so the dashboard can check it, but
+  // guests can't check or book it yet.
+  const a = addedTreatment(sessionTypeId, now);
+  if (a && (!a.live || a.paused)) return { key: `added_${a.id}`, name: a.name, ids: [a.id] };
+  // An unsaved draft the dashboard is checking right now (added-treatments.service).
+  const d = draftsBeingChecked.get(Number(sessionTypeId));
+  return d ? { key: `added_${d.id}`, name: d.name, ids: [d.id] } : null;
+}
+
+// id → draft, while the dashboard's check runs on it.
+const draftsBeingChecked = new Map();
+
+/** The team-added treatment for a session type (draft or live), or null. */
+function addedTreatment(sessionTypeId, now = new Date()) {
+  return get('added_treatments', now).items.find(i => i.id === Number(sessionTypeId)) || null;
 }
 
 /** Weekdays (0 = Sunday) a session type can be booked on, or null for every day. */
 function daysFor(sessionTypeId, now = new Date()) {
   const t = TREATMENTS.find(x => x.ids.includes(Number(sessionTypeId)));
-  const days = t ? get('treatments', now).items[t.key]?.days : null;
+  const days = t ? get('treatments', now).items[t.key]?.days : (draftsBeingChecked.get(Number(sessionTypeId)) || addedTreatment(sessionTypeId, now))?.days;
   return days && days.length ? days : null;
 }
 
@@ -602,6 +683,8 @@ module.exports = {
   hasSaved,
   teamInbox,
   pausedTreatment,
+  addedTreatment,
+  draftsBeingChecked,
   daysFor,
   describe,
   validate,
