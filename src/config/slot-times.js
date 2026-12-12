@@ -77,9 +77,13 @@ const SERVICE_SLOT_TIMES = {
   37: generateSlotTimes('09:00', '20:00', 60),
   38: generateSlotTimes('09:00', '20:00', 60),
   41: generateSlotTimes('09:00', '20:00', 60),
+  113: generateSlotTimes('09:00', '20:00', 60),  // Water Lily facial
+  115: generateSlotTimes('09:00', '20:00', 60),  // Instant Glow facial
+  114: generateSlotTimes('09:00', '20:00', 60),  // Calm & Restore facial
   43: generateSlotTimes('09:00', '20:00', 60),
   44: generateSlotTimes('09:00', '20:00', 60),
   45: generateSlotTimes('09:00', '20:00', 60),
+  118: generateSlotTimes('09:00', '20:00', 60),  // Stress & Muscle Release for Men
   52: generateSlotTimes('09:00', '20:00', 60),
   63: generateSlotTimes('09:00', '20:00', 60),
   109: ['11:00', '13:00', '15:00'], // Let It Go (Midgie, Tuesdays only) — fixed 90-min slots
@@ -127,6 +131,8 @@ const SERVICE_DURATIONS = {
   37: 60,   // Lymphatic Drainage 60 min
   38: 80,   // Lymphatic Drainage 80 min
   41: 60,   // Facial (60 min)
+  113: 60, 115: 60, 114: 60, // The other facials (60 min)
+  118: 60,  // Stress & Muscle Release for Men (60 min)
   43: 75,   // Acupuncture First (75 min)
   44: 60,   // Acupuncture Follow-up (60 min)
   52: 75,   // Acupuncture Follow-up (75 min)

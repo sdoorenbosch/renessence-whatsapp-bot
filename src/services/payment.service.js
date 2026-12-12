@@ -47,8 +47,9 @@ settings.onChange(() => {
 // billed) until it is deliberately added here.
 const PAY_ONLINE_SERVICES = new Set([
   31, 32, 35, 36, 37, 38, // Massages — Tailored / Prenatal / Lymphatic (60 & 80 min)
-  41, 30,                 // Renewal Facial (+ LED Light Face Therapy add-on)
+  41, 113, 115, 114, 30,  // Facials (+ LED Light Face Therapy add-on)
   45, 63,                 // Nervous System Reset (60 & 80 min)
+  118,                    // Stress & Muscle Release for Men
   109,                    // Let It Go (psycho-energetic therapy)
   43, 44, 52,             // Acupuncture — intake & follow-ups
   83,                     // Studio Classes

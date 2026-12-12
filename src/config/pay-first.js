@@ -4,15 +4,17 @@
  * Mindbody — so an unpaid booking can never reach a therapist's calendar and
  * never has to be released (releases showed up as "No Show" on this site).
  *
- * The therapist treatments: massages, the facial, Nervous System Reset and
+ * The therapist treatments: massages, the facials, Stress & Muscle Release
+ * for Men, Nervous System Reset and
  * Let It Go (the latter two live under "Massages" in the menu).
  */
 const PAY_FIRST_SERVICES = new Set([
   31, 32, // Tailored Massage 60 / 80
   35, 36, // Prenatal Massage 60 / 80
   37, 38, // Lymphatic Drainage 60 / 80
-  41,     // Renewal Facial
+  41, 113, 115, 114, // Facials: Orchid, Water Lily, Instant Glow, Calm & Restore
   45, 63, // Nervous System Reset 60 / 80
+  118,    // Stress & Muscle Release for Men
   109,    // Let It Go
 ]);
 
@@ -22,8 +24,10 @@ const PAY_FIRST_SERVICE_NAMES = {
   31: 'Tailored Massage 60 min', 32: 'Tailored Massage 80 min',
   35: 'Prenatal Massage 60 min', 36: 'Prenatal Massage 80 min',
   37: 'Lymphatic Drainage 60 min', 38: 'Lymphatic Drainage 80 min',
-  41: 'Renewal Facial',
+  41: 'Orchid Renewal Facial', 113: 'Water Lily Hydration Facial',
+  115: 'Instant Glow Facial', 114: 'Calm & Restore Facial',
   45: 'Nervous System Reset 60 min', 63: 'Nervous System Reset 80 min',
+  118: 'Stress & Muscle Release for Men',
   109: 'Let It Go',
 };
 
@@ -39,8 +43,9 @@ function isPayFirst(sessionTypeId) {
 const ROOM_BLOCK_MINUTES = {
   31: 85, 35: 85, 37: 85,   // 60-min massages
   32: 105, 36: 105, 38: 105, // 80-min massages
-  41: 70,                    // facial
+  41: 70, 113: 70, 115: 70, 114: 70, // facials
   45: 70, 63: 90,            // Nervous System Reset 60 / 80
+  118: 70,                   // Stress & Muscle Release for Men
   109: 90,                   // Let It Go
 };
 

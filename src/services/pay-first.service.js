@@ -1,5 +1,6 @@
 /**
- * Pay-first bookings — massages, the facial, Nervous System Reset, Let It Go.
+ * Pay-first bookings — massages, facials, Stress & Muscle Release for Men,
+ * Nervous System Reset, Let It Go.
  *
  * The guest pays BEFORE anything is booked in Mindbody:
  *   book_appointment → booking_events row 'awaiting_payment' (+ booking details

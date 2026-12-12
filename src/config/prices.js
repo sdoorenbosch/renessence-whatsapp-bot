@@ -38,7 +38,10 @@ const DEFAULT_PRICES = {
   43: 15000,  // Acupuncture First Session (75min) - €150
   44: 12000,  // Acupuncture Follow-up (60min) - €120
   52: 15000,  // Acupuncture Follow-up (75min) - €150
-  41: 16500,  // Orchid Stem Cell Renewal Facial (60min) - €165
+  41: 18000,  // Orchid Stem Cell Renewal Facial (60min) - €180 (was €165 until Dec 2026)
+  113: 16500, // Water Lily Hydration Booster (60min) - €165
+  115: 16500, // Instant Glow Facial (60min) - €165
+  114: 16500, // Calm & Restore Barrier Repair Facial (60min) - €165
   37: 13000,  // Lymphatic Drainage Massage (60min) - €130
   38: 17000,  // Lymphatic Drainage Massage (80min) - €170
   31: 13000,  // Tailored Massage (60min) - €130
@@ -48,6 +51,7 @@ const DEFAULT_PRICES = {
   36: 17000,  // Prenatal Massage (80min) - €170
   45: 13000,  // Nervous System Treatment (60min) - €130
   63: 17000,  // Nervous System Treatment (80min) - €170
+  118: 13000, // Stress & Muscle Release for Men (60min) - €130 (Danny)
   109: 18000, // Let It Go — psycho-energetic therapy (90 min) - €180
 };
 
@@ -56,7 +60,8 @@ const DEFAULT_PRICES = {
 // their code price.
 const BOOKABLE_PRICE_IDS = [
   58, 98, 65, 97, 87, 69, 91, 64, 71, 92, 93, 94, 80, // tech treatments
-  31, 32, 35, 36, 37, 38, 45, 63, 109, 41, 30,         // massages, therapy, facial, LED add-on
+  31, 32, 35, 36, 37, 38, 45, 63, 109, 118,            // massages and therapy
+  41, 113, 115, 114, 30,                               // facials, LED add-on
   83,                                                  // studio classes
 ];
 
@@ -74,8 +79,11 @@ const SERVICE_NAMES = {
   31: 'Tailored Massage 60 min', 32: 'Tailored Massage 80 min',
   35: 'Prenatal Massage 60 min', 36: 'Prenatal Massage 80 min',
   37: 'Lymphatic Drainage 60 min', 38: 'Lymphatic Drainage 80 min',
-  41: 'Renewal Facial', 30: 'LED Light Face Therapy',
+  41: 'Orchid Renewal Facial', 113: 'Water Lily Hydration Facial',
+  115: 'Instant Glow Facial', 114: 'Calm & Restore Facial',
+  30: 'LED Light Face Therapy',
   45: 'Nervous System Reset 60 min', 63: 'Nervous System Reset 80 min',
+  118: 'Stress & Muscle Release for Men',
   109: 'Let It Go',
 };
 

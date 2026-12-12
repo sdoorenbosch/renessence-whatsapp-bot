@@ -40,7 +40,7 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'book_appointment',
-      description: 'Book an appointment after the customer has confirmed. Requires session type, datetime, and client details. For massages, the facial, Nervous System Reset and Let It Go this does NOT book yet: it creates a payment link, and the appointment is booked automatically once the customer has paid (result payFirst: true).',
+      description: 'Book an appointment after the customer has confirmed. Requires session type, datetime, and client details. For massages, facials, Stress & Muscle Release for Men, Nervous System Reset and Let It Go this does NOT book yet: it creates a payment link, and the appointment is booked automatically once the customer has paid (result payFirst: true).',
       parameters: {
         type: 'object',
         properties: {
@@ -62,7 +62,7 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'send_payment',
-      description: 'Settle the journey after pay-on-location bookings ("That\'s all"): the server decides whether anything must be paid online and returns a payment link or nothing_to_pay. NOT used for massages, the facial, Nervous System Reset or Let It Go — their link comes from book_appointment itself. You do NOT pass the bookings; just call it.',
+      description: 'Settle the journey after pay-on-location bookings ("That\'s all"): the server decides whether anything must be paid online and returns a payment link or nothing_to_pay. NOT used for massages, facials, Stress & Muscle Release for Men, Nervous System Reset or Let It Go — their link comes from book_appointment itself. You do NOT pass the bookings; just call it.',
       parameters: {
         type: 'object',
         properties: {
