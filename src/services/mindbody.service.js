@@ -226,10 +226,12 @@ const RESOURCE_MAP = {
   37: [3, 4],                  // Lymphatic Drainage 60 → Massage Room 1, 2
   38: [3, 4],                  // Lymphatic Drainage 80 → Massage Room 1, 2
   41: [1],                     // Facial → Treatment Room
+  113: [1], 115: [1], 114: [1], // The other facials → Treatment Room, like the Orchid facial
   43: [1, 5],                  // Acupuncture First → Treatment Room, Well-being Studio
   44: [1, 5],                  // Acupuncture Follow-up → Treatment Room, Well-being Studio
   45: [1, 5],                  // Nervous System 60 → Treatment Room, Well-being Studio
   63: [1, 5],                  // Nervous System 80 → Treatment Room, Well-being Studio
+  118: [1, 5],                 // Stress & Muscle Release for Men (Danny) → as Nervous System
   52: [1, 5],                  // Acupuncture Follow-up 75 → Treatment Room, Well-being Studio
   109: [1],                    // Let It Go (Midgie) → Treatment Room
 };

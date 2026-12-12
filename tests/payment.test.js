@@ -63,8 +63,8 @@ describe('getPriceInCents', () => {
     expect(getPriceInCents(43)).toBe(15000);
   });
 
-  test('Orchid Facial (41) → 16500 cents (€165)', () => {
-    expect(getPriceInCents(41)).toBe(16500);
+  test('Orchid Facial (41) → 18000 cents (€180, was €165 until Dec 2026)', () => {
+    expect(getPriceInCents(41)).toBe(18000);
   });
 
   test('Tailored Massage 60 min (31) → 13000 cents (€130)', () => {

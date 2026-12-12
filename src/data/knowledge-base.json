@@ -188,12 +188,17 @@
         "note": "Loyalty points kunnen NIET worden ingewisseld voor massages."
       },
       "facial": {
-        "name": "Orchid Stem Cell Renewal Facial",
-        "duration": "60 min",
+        "name": "Facials — vier soorten (merk EmerginC)",
+        "duration": "60 min per facial; totaal ca. 85 min bij Renessence (10 min eerder komen voor een kort huidconsult, na afloop rust met thee)",
         "price": "Vanaf EUR 165",
-        "description": "EmerginC Rawceuticals merk. Botanische actieve ingrediënten, mosextract, minerale glaciertonics en orchidee-stamcellen. Begint met een aromatisch ritueel. Inclusief bovenlichaam massage. Vermindert fijne lijntjes, zonbeschadiging en ongelijkmatige huidtoon.",
+        "types": {
+          "Water Lily Hydration Booster": "EUR 165 — intensieve hydratatie voor een droge of uitgedroogde huid. Fruitenzymen verfijnen teint en textuur; plantaardige ceramiden, hyaluronzuur en waterlelie herstellen de vochtbalans en kalmeren de huid.",
+          "Instant Glow Facial": "EUR 165 — stralende huid met de stabiele vitamine C van EmerginC. Vervaagt een ongelijke teint, verfijnt de textuur en verzacht fijne lijntjes; huid voelt glad, vol en fris.",
+          "Calm & Restore Barrier Repair Facial": "EUR 165 — voor een rode, reactieve of gevoelige huid. Botanische oliën, hyaluronzuur, niacinamide, aloë vera, kamille en waterlelie verminderen roodheid en versterken de huidbarrière.",
+          "Orchid Stem Cell Renewal Facial": "EUR 180 — botanische anti-aging met orchidee-stamcellen, mosextract en voedende oliën. Vermindert fijne lijntjes en roodheid, verbetert teint en textuur. Afgerond met een plantenstamcel-masker en marma-puntactivatie; inclusief bovenlichaam massage."
+        },
         "add_on": "LED Light Face Therapy (EUR 30)",
-        "suitable_for": "Alle huidtypen. Geschikt tijdens zwangerschap.",
+        "suitable_for": "Alle huidtypen. Zwangerschap: alleen van week 12 tot en met week 36 (niet in het eerste trimester en niet na week 36).",
         "no_extractions": "Renessence biedt GEEN extractions — het handmatig verwijderen van mee-eters/blackheads door de therapeut met (gehandschoende) vingers, gaasjes, wattenstaafjes of een comedonenlepel. Als iemand vraagt naar 'blackhead removal' of het verwijderen van mee-eters, bedoelen ze extractions, en dat doen we NIET. De facial bevat wél een grondige reiniging (deep cleansing) die kan helpen bij blackheads en onzuiverheden, maar geen extractions.",
         "note": "Loyalty points kunnen NIET worden ingewisseld voor facials."
       },
@@ -213,6 +218,14 @@
         "description": "Holistische behandeling om het zenuwstelsel te kalmeren. Je blijft volledig gekleed. Danny gebruikt lichte aanraking op specifieke punten, energetische afstemming, aromatherapie en begeleide bewustzijn. Elke sessie is op maat.",
         "preparation": "Geen alcohol 24 uur vooraf. Lichte maaltijd 2 uur voor de sessie. Goed hydrateren. Comfortabele kleding. Plan een rustige rest van de dag (vermoeidheid is normaal)."
       },
+      "stress_muscle_release_men": {
+        "name": "Stress & Muscle Release for Men",
+        "practitioner": "Danny Rook",
+        "duration": "60 min",
+        "price": "EUR 130",
+        "description": "Krachtige deep tissue massage voor mannen die veel van lichaam en hoofd vragen. Stevige, gerichte druk op rug, schouders, nek en benen, gecombineerd met langzamere technieken die het zenuwstelsel tot rust brengen. Resultaat: minder spierspanning, diepe ontspanning, een rustiger hoofd en een lichaam dat weer klaar is om te presteren. Een andere behandeling dan de Nervous System Reset.",
+        "preparation": "Geen alcohol 24 uur vooraf. Lichte maaltijd minstens 2 uur vooraf. Goed hydrateren voor en na. Kom fris gedoucht. Plan een rustige rest van de dag (vermoeidheid is normaal)."
+      },
       "let_it_go": {
         "name": "Let It Go",
         "practitioner": "Midgie Sikkelorum — psycho-energetisch en trauma-therapeut (4-jarige opleiding psycho-energetische therapie, 2-jarige specialisatie traumatherapie gebaseerd op het werk van Peter Levine)",
@@ -225,7 +238,7 @@
       }
     },
     "pregnancy_overview": {
-      "suitable": "Float (week 12-36), Prenatal Massage (na 1e trimester t/m week 36), Orchid Facial (alle trimesters)",
+      "suitable": "Float (week 12-36), Prenatal Massage (na 1e trimester t/m week 36), alle vier de facials (week 12 t/m 36)",
       "not_suitable": "Infrared Sauna, Oxygen Hydroxy, IV Drips",
       "advice": "Altijd eerst arts raadplegen en contact opnemen met Renessence voor het boeken."
     }
@@ -281,7 +294,13 @@
         "LED Light Face Therapy add-on": "Vanaf EUR 30"
       },
       "facial": {
-        "Orchid Stem Cell Renewal Facial 60 min": "Vanaf EUR 165"
+        "Water Lily Hydration Booster 60 min": "EUR 165",
+        "Instant Glow Facial 60 min": "EUR 165",
+        "Calm & Restore Barrier Repair Facial 60 min": "EUR 165",
+        "Orchid Stem Cell Renewal Facial 60 min": "EUR 180"
+      },
+      "stress_muscle_release_men": {
+        "60 min": "EUR 130"
       },
       "nervous_system_reset": {
         "1 sessie 90 min": "Vanaf EUR 130",

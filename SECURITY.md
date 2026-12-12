@@ -1,5 +1,7 @@
 # Veiligheid
-Laatste check: 2026-11-25, commit 428dc50, scope repo
+Laatste check: 2026-12-10, commit 4d19bfc + branch new-facials-men (nieuwe facials en Stress & Muscle Release for Men), scope diff
+
+Diff-check 2026-12-10: alleen catalogus, prijzen, prompt en kennisbank. Geen nieuwe routes, tabellen of geheimen. De vier nieuwe sessietypes zijn pay-first: Mindbody boekt pas na Stripe-betaling, het bedrag komt uit PRICE_MAP en de bestaande server-side guards (Confirm-tap, aangeboden tijden) gelden ongewijzigd. Scanner-hits zijn allemaal de bekende uitzonderingen hieronder.
 
 | Cat | Status | Open |
 |---|---|---|

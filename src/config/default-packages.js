@@ -10,6 +10,10 @@ const DEFAULT_PACKAGES = [
   },
   { name: '5x Infrared Sauna (25 min)', text: 'Five 25-minute Infrared Sauna sessions for €125.' },
   { name: '3x Nervous System Reset', text: 'Three Nervous System Reset sessions for €360.' },
+  {
+    name: 'The Radiance Package (3 facials)',
+    text: 'Three facials for €460: 1× Water Lily Hydration Booster, 1× Instant Glow Facial and 1× Orchid Stem Cell Renewal Facial, valid for one year. The facials in the package cannot be exchanged. Bought at https://renessence.com/facials, then the customer books each facial. Mention it when a customer is interested in facials or asks about deals.',
+  },
 ];
 
 module.exports = { DEFAULT_PACKAGES };

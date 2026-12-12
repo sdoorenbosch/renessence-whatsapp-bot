@@ -122,7 +122,7 @@ const SHOWN = 'If that\'s not what you expected, tell me what is different and I
 const LIST_OF_20_NOV = [
   'Here is everything our booking system shows under your profile (Tara G.):',
   '• Friday 20 November, 09:00 — Lymphatic Drainage 60 min',
-  '• Friday 20 November, 09:00 — Renewal Facial',
+  '• Friday 20 November, 09:00 — Orchid Renewal Facial',
 ].join('\n');
 const OVERVIEW_OF_20_NOV = `${LIST_OF_20_NOV}\n\n${COUNT_LINE}\n\n${NEEDS_TEAM_WA}`;
 
@@ -165,7 +165,7 @@ afterEach(() => jest.useRealTimers());
 describe('1. every appointment is named from its session type, never "Treatment"', () => {
   test('flat rows get their names from the session type id', async () => {
     const r = await lookUp({ customer_expects: '' });
-    expect(r.appointments.map(a => a.serviceName)).toEqual(['Lymphatic Drainage 60 min', 'Renewal Facial']);
+    expect(r.appointments.map(a => a.serviceName)).toEqual(['Lymphatic Drainage 60 min', 'Orchid Renewal Facial']);
     expect(JSON.stringify(r)).not.toMatch(/"Treatment"/);
     expect(r.profile).toBe('Tara G.');
     expect(r.count_upcoming).toBe(2);
@@ -199,7 +199,7 @@ describe('1. every appointment is named from its session type, never "Treatment"
       { Id: 9021, StartDateTime: '2026-11-20T10:00:00', SessionType: { Name: 'Hydrowave Massage' } },
     ]);
     const r = await lookUp({ customer_expects: '' });
-    expect(r.appointments.map(a => a.serviceName)).toEqual(['Renewal Facial', 'Hydrowave Massage']);
+    expect(r.appointments.map(a => a.serviceName)).toEqual(['Orchid Renewal Facial', 'Hydrowave Massage']);
   });
 
   test('a booking the bot made for someone else says who it is for', async () => {
@@ -259,7 +259,7 @@ describe('3. what the guest describes is compared in code, and the server\'s lis
     const mail = email.sendEscalationEmail.mock.calls[0][0];
     expect(mail).toMatchObject({ customerPhone: PHONE });
     expect(mail.message).toMatch(/^BOOKING CHECK — VISIT WITHIN 24 HOURS: guest wrote "tomorrow I have two lymphatic/);
-    expect(mail.message).toMatch(/#9001 2026-11-20 09:00–10:00 Lymphatic Drainage 60 min; #9002 2026-11-20 09:00–10:00 Renewal Facial/);
+    expect(mail.message).toMatch(/#9001 2026-11-20 09:00–10:00 Lymphatic Drainage 60 min; #9002 2026-11-20 09:00–10:00 Orchid Renewal Facial/);
     expect(mail.message).toMatch(/Why flagged: .*expects 4.*shows 2/);
     expect(db.logEscalation).toHaveBeenCalledWith(PHONE, expect.any(String), 'booking_check', mail.message);
     // What is remembered as said is what went out.
@@ -432,7 +432,7 @@ describe('5. website chat and Dutch', () => {
     expect(conversations.get(PHONE).lookupReply.text).toBe([
       'Dit is alles wat ons boekingssysteem laat zien onder jouw profiel (Tara G.):',
       '• vrijdag 20 november, 09:00 — Lymphatic Drainage 60 min',
-      '• vrijdag 20 november, 09:00 — Renewal Facial',
+      '• vrijdag 20 november, 09:00 — Orchid Renewal Facial',
       '',
       'Dat zijn 2 afspraken in totaal. 2 daarvan beginnen op hetzelfde tijdstip (09:00). Ik zie alleen dit ene profiel en kan dus niet zien voor wie elke afspraak is.',
       '',

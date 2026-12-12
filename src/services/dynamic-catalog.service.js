@@ -184,12 +184,13 @@ function buildGroups(priceOf = livePrice, treatments = settings.get('treatments'
       id: 'svc_massages',
       category: 'Treatments',
       display: 'Massages',
-      description: 'Tailored · Prenatal · Lymphatic · Nervous System',
-      sessionTypeIds: [31, 32, 35, 36, 37, 38, 45, 63],
+      description: 'Tailored · Prenatal · Lymphatic · Men · Nervous System',
+      sessionTypeIds: [31, 32, 35, 36, 37, 38, 118, 45, 63],
       subOptions: [
         { id: 'svc_tm',  label: 'Tailored Massage',    sessionTypeIds: [31, 32] },
         { id: 'svc_pm',  label: 'Prenatal Massage',    sessionTypeIds: [35, 36] },
         { id: 'svc_ld',  label: 'Lymphatic Drainage',  sessionTypeIds: [37, 38] },
+        { id: 'svc_118', label: 'Stress & Muscle Release', desc: `${eur(118)} · 60 min · deep tissue for men (Danny)`, sessionTypeIds: [118] },
         { id: 'svc_ns',  label: 'Nervous System Reset', sessionTypeIds: [45, 63] },
         { id: 'svc_109', label: 'Let It Go',           desc: `${eur(109)} · 90 min · psycho-energetic (${letItGoDays.length ? `${letItGoDays.map(d => DAY_NAMES[d].slice(0, 3)).join('/')}, ` : ''}Midgie)`, sessionTypeIds: [109] },
       ],
@@ -228,13 +229,28 @@ function buildGroups(priceOf = livePrice, treatments = settings.get('treatments'
         { id: 'svc_38', label: `80 min – ${eur(38)}`, sessionTypeIds: [38] },
       ],
     },
+    // Facials: one row → the four facials as a LIST → straight to the date (each is 60 min).
     {
-      id: 'svc_41',
+      id: 'svc_facials',
       category: 'Treatments',
-      display: 'Renewal Facial',
-      description: `${eur(41)} · orchid stem cell facial`,
-      sessionTypeIds: [41],
+      display: 'Facials',
+      description: `${eurRange(113, 115, 114, 41)} · 60 min`,
+      sessionTypeIds: [113, 115, 114, 41],
+      subOptions: [
+        { id: 'svc_113', label: 'Water Lily Hydration', desc: `${eur(113)} · 60 min · deep hydration for dry skin`, sessionTypeIds: [113] },
+        { id: 'svc_115', label: 'Instant Glow', desc: `${eur(115)} · 60 min · vitamin C, brightening`, sessionTypeIds: [115] },
+        { id: 'svc_114', label: 'Calm & Restore', desc: `${eur(114)} · 60 min · sensitive, red or reactive skin`, sessionTypeIds: [114] },
+        { id: 'svc_41',  label: 'Orchid Stem Cell Renewal', desc: `${eur(41)} · 60 min · botanical anti-ageing`, sessionTypeIds: [41] },
+      ],
     },
+    // Hidden entries — reached via the Facials list (svc_41 was a menu row
+    // until Dec 2026: old list taps still resolve).
+    { id: 'svc_113', category: '_hidden', display: 'Water Lily Hydration Booster', description: `${eur(113)} · 60 min · deep hydration facial`, sessionTypeIds: [113] },
+    { id: 'svc_115', category: '_hidden', display: 'Instant Glow Facial', description: `${eur(115)} · 60 min · vitamin C brightening facial`, sessionTypeIds: [115] },
+    { id: 'svc_114', category: '_hidden', display: 'Calm & Restore Facial', description: `${eur(114)} · 60 min · barrier repair for sensitive skin`, sessionTypeIds: [114] },
+    { id: 'svc_41', category: '_hidden', display: 'Orchid Renewal Facial', description: `${eur(41)} · 60 min · orchid stem cell anti-ageing facial`, sessionTypeIds: [41] },
+    // Reached via the Massages list.
+    { id: 'svc_118', category: '_hidden', display: 'Stress & Muscle Release', description: `${eur(118)} · 60 min · deep tissue massage for men (Danny)`, sessionTypeIds: [118] },
     {
       id: 'svc_acu',
       category: '_hidden', // DISCONTINUED (Sep 2026): acupuncture removed from the offer; kept so old bookings still resolve name/price
