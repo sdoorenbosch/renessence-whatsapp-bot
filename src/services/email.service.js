@@ -405,22 +405,37 @@ async function sendOpsAlertEmail({ subject, html }) {
  * visit — and also on a no-show or a cancellation inside 24 hours (team
  * decision, Dec 2026: the guest agreed to that before tapping Confirm).
  */
-async function sendGiftCardBookedEmail({ customerName, customerPhone, giftCardNumber, serviceName, dateTime, amountCents }) {
+// redeemed: 'yes' (the bot took it off the card in Mindbody, saleId set),
+// 'unknown' (Mindbody gave no clear answer — check before redeeming), or
+// anything else (nothing redeemed: the desk redeems at the visit, as before).
+async function sendGiftCardBookedEmail({ customerName, customerPhone, giftCardNumber, serviceName, dateTime, amountCents, redeemed = 'no', saleId = null }) {
   const toEmail = settings.teamInbox();
   const euros = `€${((Number(amountCents) || 0) / 100).toFixed(2).replace(/\.00$/, '')}`;
-  const subject = `Gift card booking — redeem ${euros} — ${escapeHtml(customerName || customerPhone)}`;
+  const who = escapeHtml(customerName || customerPhone);
+  let subject;
+  let intro;
+  if (redeemed === 'yes') {
+    subject = `Gift card booking — already paid ${euros} — ${who}`;
+    intro = `The bot booked this appointment and <strong>already redeemed ${escapeHtml(euros)} from the gift card in Mindbody</strong> (sale ${escapeHtml(String(saleId))}). Nothing to redeem at the desk. A cancel more than 24 hours ahead is returned as account credit by the bot; a no-show or a later cancel keeps the payment.`;
+  } else if (redeemed === 'unknown') {
+    subject = `CHECK gift card payment ${euros} — ${who}`;
+    intro = `The bot booked this appointment and tried to redeem ${escapeHtml(euros)} from the gift card, but <strong>Mindbody gave no clear answer</strong>. Please check the client's sales in Mindbody: if there is no gift-card sale for this appointment, redeem ${escapeHtml(euros)} at the visit (also on a no-show or a cancel inside 24 hours). Do not redeem twice.`;
+  } else {
+    subject = `Gift card booking — redeem ${euros} — ${who}`;
+    intro = `The bot booked this appointment to be paid with a gift card. The balance was checked, but <strong>nothing has been redeemed yet</strong>. Please redeem ${escapeHtml(euros)} from the gift card at the visit — and also if the guest does not show up or cancels inside 24 hours. The guest agreed to this before confirming. The number is also in the appointment note in Mindbody.`;
+  }
   const row = (k, v, last = false) => `<tr><td style="padding:8px; font-weight:bold;${last ? '' : ' border-bottom:1px solid #eee;'}">${k}</td><td style="padding:8px;${last ? '' : ' border-bottom:1px solid #eee;'}">${v}</td></tr>`;
   const html = `
     <div style="font-family:Arial,sans-serif; max-width:600px; margin:0 auto;">
       <h2 style="color:#C43E3E;">Gift card booking (via WhatsApp Bot)</h2>
-      <p>The bot booked this appointment to be paid with a gift card. The balance was checked, but <strong>nothing has been redeemed yet</strong>. Please redeem ${escapeHtml(euros)} from the gift card at the visit — and also if the guest does not show up or cancels inside 24 hours. The guest agreed to this before confirming. The number is also in the appointment note in Mindbody.</p>
+      <p>${intro}</p>
       <table style="border-collapse:collapse; width:100%;">
         ${row('Customer', escapeHtml(customerName || 'Unknown'))}
         ${row('Phone', escapeHtml(customerPhone))}
         ${row('Gift card number', escapeHtml(giftCardNumber))}
         ${row('Treatment', escapeHtml(serviceName))}
         ${row('Date / time', escapeHtml(dateTime))}
-        ${row('Amount to redeem', escapeHtml(euros), true)}
+        ${row(redeemed === 'yes' ? 'Amount redeemed' : 'Amount to redeem', escapeHtml(euros), true)}
       </table>
       <p style="color:#888; font-size:12px; margin-top:24px;">Sent automatically by Renessence WhatsApp Bot</p>
     </div>

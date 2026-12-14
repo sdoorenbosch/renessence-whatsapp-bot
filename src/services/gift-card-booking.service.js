@@ -157,12 +157,26 @@ const TERMS = {
   nl: '🎁 Je betaalt met je cadeaubon. Neem hem mee naar de balie, daar schrijven we het bedrag af. Kom je niet, of annuleer je binnen 24 uur voor je afspraak, dan schrijven we het bedrag toch van je cadeaubon af.',
   en: "🎁 You're paying with your gift card. Please bring it to reception, where we'll redeem the amount. If you don't show up, or cancel within 24 hours of your appointment, the amount is still redeemed from your gift card.",
 };
-const termsText = (lang) => (lang === 'nl' ? TERMS.nl : TERMS.en);
-const hasTerms = (text) => Object.values(TERMS).some(t => String(text || '').includes(t));
+// With automatic redemption on, the bot takes the amount off the card in
+// Mindbody right after booking. A card can't be topped up again through the
+// API, so a cancel in time returns the amount as account credit (Mindbody
+// ReturnSale, per their API support, 11 Dec 2026).
+const TERMS_AUTO = {
+  nl: '🎁 Je betaalt met je cadeaubon: we schrijven het bedrag meteen van je cadeaubon af. Annuleer je meer dan 24 uur voor je afspraak, dan krijg je het bedrag terug als tegoed op je Renessence-account. Kom je niet, of annuleer je binnen 24 uur, dan krijg je het niet terug.',
+  en: "🎁 You're paying with your gift card: we redeem the amount from your gift card right away. If you cancel more than 24 hours before your appointment, you get the amount back as credit on your Renessence account. If you don't show up, or cancel within 24 hours, it is not returned.",
+};
+// Off unless GIFT_CARD_AUTO_REDEEM=on: switched on only after a test with a
+// real card, so until then the desk redeems as before.
+const autoRedeemEnabled = () => String(process.env.GIFT_CARD_AUTO_REDEEM || '').toLowerCase() === 'on';
+const termsText = (lang) => {
+  const t = autoRedeemEnabled() ? TERMS_AUTO : TERMS;
+  return lang === 'nl' ? t.nl : t.en;
+};
+const hasTerms = (text) => [...Object.values(TERMS), ...Object.values(TERMS_AUTO)].some(t => String(text || '').includes(t));
 
 function _reset() { perChat.clear(); globalLookups = []; holds.clear(); }
 
 module.exports = {
-  checkCard, currentCard, recheckForBooking, releaseHold, termsText, hasTerms, hashOf,
+  checkCard, currentCard, recheckForBooking, releaseHold, termsText, hasTerms, hashOf, autoRedeemEnabled,
   PER_CHAT_CARDS, PER_CHAT_LOOKUPS, GLOBAL_LOOKUPS_PER_HOUR, CHECK_VALID_MS, _reset,
 };

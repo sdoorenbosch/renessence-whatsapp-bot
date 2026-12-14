@@ -296,6 +296,7 @@ async function initialize() {
       ALTER TABLE conversation_status ADD COLUMN IF NOT EXISTS reopen_sent_at TIMESTAMPTZ;
       ALTER TABLE booking_events ADD COLUMN IF NOT EXISTS pay_first JSONB;
       ALTER TABLE booking_events ADD COLUMN IF NOT EXISTS gift_card_hash VARCHAR(64);
+      ALTER TABLE booking_events ADD COLUMN IF NOT EXISTS mindbody_sale_id VARCHAR(32);
       ALTER TABLE conversation_messages ADD COLUMN IF NOT EXISTS campaign_id VARCHAR(64);
     `);
     logger.info('Database migrations applied');
@@ -1899,8 +1900,26 @@ async function getGiftCardReservedCents(giftCardHash) {
   return Number(r.rows[0]?.cents) || 0;
 }
 
+// The bot took the amount off the card in Mindbody itself (gift_card_paid):
+// from now on the card's own balance shows it, so the row stops counting as
+// reserved. Returns false when the row could not be updated — it then keeps
+// counting, which only errs toward "card in use".
+async function markGiftCardRedeemed(bookingEventId, saleId) {
+  try {
+    const r = await pool.query(
+      `UPDATE booking_events SET status = 'gift_card_paid', mindbody_sale_id = $2 WHERE id = $1 AND status = 'gift_card'`,
+      [bookingEventId, String(saleId)]
+    );
+    return r.rowCount === 1;
+  } catch (err) {
+    logger.error('DB markGiftCardRedeemed error:', err.message);
+    return false;
+  }
+}
+
 module.exports = {
   getGiftCardReservedCents,
+  markGiftCardRedeemed,
   insertPayFirstRow, mergePayFirst, getPayFirstRowsForPhone, getActivePayFirstHolds, getPayFirstRowBySession,
   claimPayFirst, getPayFirstRowsForSweep, getBookingEventByPaymentIntent,
   flagQueueFailure, clearQueueFailure, QUEUE_FAIL_REASON,

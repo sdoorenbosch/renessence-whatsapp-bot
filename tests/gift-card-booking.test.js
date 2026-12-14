@@ -31,9 +31,14 @@ jest.mock('../src/services/mindbody.service', () => ({
   findClientAppointmentAt: jest.fn().mockResolvedValue(null),
   findAvailableStaffForTime: jest.fn().mockResolvedValue([]),
   searchClientByEmail: jest.fn().mockResolvedValue(null),
+  findSinglePricingOption: jest.fn(),
+  payAppointmentWithGiftCard: jest.fn(),
+  returnSaleToAccountCredit: jest.fn(),
+  updateAppointmentNotes: jest.fn().mockResolvedValue({}),
 }));
 jest.mock('../src/data/database', () => ({
   getGiftCardReservedCents: jest.fn().mockResolvedValue(0),
+  markGiftCardRedeemed: jest.fn().mockResolvedValue(true),
   logBookingEvent: jest.fn().mockResolvedValue(900),
   getRecentBooking: jest.fn().mockResolvedValue(null),
   tombstoneByAppointment: jest.fn().mockResolvedValue(0),
@@ -92,8 +97,12 @@ beforeEach(() => {
   db.query.mockResolvedValue({ rows: [] });
   mindbody.getClientByPhone.mockResolvedValue(CLIENT);
   mindbody.addAppointment.mockResolvedValue({ Id: 5501 });
+  mindbody.findSinglePricingOption.mockResolvedValue('100037');
+  mindbody.payAppointmentWithGiftCard.mockResolvedValue('22800');
+  mindbody.returnSaleToAccountCredit.mockResolvedValue({});
+  delete process.env.GIFT_CARD_AUTO_REDEEM;
 });
-afterEach(() => jest.useRealTimers());
+afterEach(() => { jest.useRealTimers(); delete process.env.GIFT_CARD_AUTO_REDEEM; });
 
 describe('check_gift_card', () => {
   test('without a treatment it does not ask Mindbody for a balance', async () => {
@@ -318,7 +327,7 @@ describe('cancelling a gift-card booking', () => {
       cancelConfirmedAt: Date.now(),
       knownAppointments: { 5501: { dateTime: start, serviceName: 'Massage 60' } },
     });
-    db.query.mockImplementation(async (sql) => (/status = 'gift_card'/.test(sql) ? { rows: [{ amount_cents: 13000, service_name: 'Massage 60' }] } : { rows: [] }));
+    db.query.mockImplementation(async (sql) => (/status IN \('gift_card'/.test(sql) ? { rows: [{ amount_cents: 13000, service_name: 'Massage 60', status: 'gift_card', mindbody_sale_id: null }] } : { rows: [] }));
     return toolCancelAppointments(PHONE, { appointment_ids: [5501] });
   };
 
@@ -334,5 +343,121 @@ describe('cancelling a gift-card booking', () => {
     await cancelIt('2026-12-18T14:00:00');
     expect(db.query).toHaveBeenCalledWith(expect.stringMatching(/UPDATE booking_events SET status = \$2/), [5501, 'cancelled']);
     expect(email.sendCancellationNotificationEmail).toHaveBeenCalledWith(expect.objectContaining({ statusNote: expect.stringMatching(/cancelled in time: nothing to redeem/) }));
+  });
+});
+
+// After Mindbody's API team confirmed (11 Dec 2026) that a gift card can pay
+// through the API: with GIFT_CARD_AUTO_REDEEM=on the bot takes the amount off
+// the card right after booking, and a cancel in time returns it as account
+// credit. Whatever goes wrong there, the booking stands and the desk redeems
+// as in the first version — and a payment is never sent twice.
+describe('redeeming the card automatically (GIFT_CARD_AUTO_REDEEM=on)', () => {
+  beforeEach(() => { process.env.GIFT_CARD_AUTO_REDEEM = 'on'; });
+
+  test('switched off: nothing is charged, the desk redeems', async () => {
+    delete process.env.GIFT_CARD_AUTO_REDEEM;
+    await checkedShownConfirmed();
+    const r = await toolBookAppointment(PHONE, { session_type_id: MASSAGE_60, start_date_time: START, pay_with_gift_card: true });
+    expect(r.success).toBe(true);
+    expect(mindbody.payAppointmentWithGiftCard).not.toHaveBeenCalled();
+    expect(email.sendGiftCardBookedEmail).toHaveBeenCalledWith(expect.objectContaining({ redeemed: 'no' }));
+    expect(r.message).toMatch(/bring the gift card/);
+  });
+
+  test('the summary carries the credit-back terms', async () => {
+    mindbody.getGiftCardBalanceCents.mockResolvedValue(50000);
+    await toolCheckGiftCard(PHONE, { gift_card_number: CARD, session_type_id: MASSAGE_60 });
+    const sent = replyGuards.correctReply(PHONE, summary('nl'), {});
+    expect(sent.message).toMatch(/meteen van je cadeaubon af.*tegoed op je Renessence-account/);
+  });
+
+  test('pays the booked appointment from the card, marks the row paid and fixes the note', async () => {
+    await checkedShownConfirmed();
+    const r = await toolBookAppointment(PHONE, { session_type_id: MASSAGE_60, start_date_time: START, pay_with_gift_card: true });
+    expect(r.success).toBe(true);
+    expect(mindbody.findSinglePricingOption).toHaveBeenCalledWith(MASSAGE_60, price(MASSAGE_60));
+    expect(mindbody.payAppointmentWithGiftCard).toHaveBeenCalledTimes(1);
+    expect(mindbody.payAppointmentWithGiftCard).toHaveBeenCalledWith({ clientId: 7, appointmentId: 5501, pricingOptionId: '100037', amountCents: price(MASSAGE_60), cardNumber: '123456789012' });
+    expect(db.markGiftCardRedeemed).toHaveBeenCalledWith(900, '22800');
+    const note = mindbody.updateAppointmentNotes.mock.calls[0][1];
+    expect(note).toMatch(/PAID WITH GIFT CARD 123456789012 \(sale 22800\)/);
+    expect(note).not.toMatch(/NOT REDEEMED/);
+    expect(email.sendGiftCardBookedEmail).toHaveBeenCalledWith(expect.objectContaining({ redeemed: 'yes', saleId: '22800' }));
+    expect(r.message).toMatch(/do not need to bring the gift card/);
+  });
+
+  test('no single pricing option at our price: nothing charged, the desk redeems', async () => {
+    mindbody.findSinglePricingOption.mockResolvedValue(null);
+    await checkedShownConfirmed();
+    const r = await toolBookAppointment(PHONE, { session_type_id: MASSAGE_60, start_date_time: START, pay_with_gift_card: true });
+    expect(r.success).toBe(true);
+    expect(mindbody.payAppointmentWithGiftCard).not.toHaveBeenCalled();
+    expect(email.sendGiftCardBookedEmail).toHaveBeenCalledWith(expect.objectContaining({ redeemed: 'no' }));
+  });
+
+  test('Mindbody refuses the card: the booking stands, the desk redeems', async () => {
+    const err = new Error('400');
+    err.response = { status: 400, data: { Error: { Message: 'Insufficient balance' } } };
+    mindbody.payAppointmentWithGiftCard.mockRejectedValue(err);
+    await checkedShownConfirmed();
+    const r = await toolBookAppointment(PHONE, { session_type_id: MASSAGE_60, start_date_time: START, pay_with_gift_card: true });
+    expect(r.success).toBe(true);
+    expect(mindbody.cancelAppointment).not.toHaveBeenCalled();
+    expect(db.markGiftCardRedeemed).not.toHaveBeenCalled();
+    expect(email.sendGiftCardBookedEmail).toHaveBeenCalledWith(expect.objectContaining({ redeemed: 'no' }));
+  });
+
+  test('an unclear answer is never retried: the team checks the sales', async () => {
+    const err = new Error('timeout');
+    err.code = 'SALE_OUTCOME_UNKNOWN';
+    mindbody.payAppointmentWithGiftCard.mockRejectedValue(err);
+    await checkedShownConfirmed();
+    const r = await toolBookAppointment(PHONE, { session_type_id: MASSAGE_60, start_date_time: START, pay_with_gift_card: true });
+    expect(r.success).toBe(true);
+    expect(mindbody.payAppointmentWithGiftCard).toHaveBeenCalledTimes(1);
+    expect(db.logError).toHaveBeenCalledWith('gift_card_sale_unknown', expect.stringMatching(/do not redeem twice/), '', expect.any(String));
+    expect(email.sendGiftCardBookedEmail).toHaveBeenCalledWith(expect.objectContaining({ redeemed: 'unknown' }));
+  });
+
+  describe('cancelling a booking already paid from the card', () => {
+    const cancelPaid = async (start, opts = {}) => {
+      conversations.set(PHONE, {
+        cancelConfirmedAt: Date.now(),
+        knownAppointments: { 5501: { dateTime: start, serviceName: 'Massage 60' } },
+      });
+      db.query.mockImplementation(async (sql) => (/status IN \('gift_card'/.test(sql) ? { rows: [{ amount_cents: 13000, service_name: 'Massage 60', status: 'gift_card_paid', mindbody_sale_id: '22800' }] } : { rows: [] }));
+      return toolCancelAppointments(PHONE, { appointment_ids: [5501], ...opts });
+    };
+
+    test('in time: the sale goes back as account credit and the guest is told', async () => {
+      const r = await cancelPaid('2026-12-18T14:00:00');
+      expect(mindbody.returnSaleToAccountCredit).toHaveBeenCalledWith('22800');
+      expect(db.query).toHaveBeenCalledWith(expect.stringMatching(/UPDATE booking_events SET status = \$2/), [5501, 'cancelled']);
+      expect(r.policy_note).toMatch(/credit on the customer's Renessence account/);
+      expect(email.sendCancellationNotificationEmail).toHaveBeenCalledWith(expect.objectContaining({ statusNote: expect.stringMatching(/returned the sale.*account credit/) }));
+    });
+
+    test('inside 24 hours: the payment is kept, nothing is returned or held', async () => {
+      const r = await cancelPaid('2026-12-10T18:00:00');
+      expect(mindbody.returnSaleToAccountCredit).not.toHaveBeenCalled();
+      expect(db.query).toHaveBeenCalledWith(expect.stringMatching(/UPDATE booking_events SET status = \$2/), [5501, 'cancelled']);
+      expect(db.markConversationEscalated).toHaveBeenCalledWith(PHONE, expect.stringMatching(/already paid from the gift card/));
+      expect(r.within24h).toBe(true);
+    });
+
+    test('the return fails: the team is asked to do it, the guest hears the team will', async () => {
+      mindbody.returnSaleToAccountCredit.mockRejectedValue(new Error('500'));
+      const r = await cancelPaid('2026-12-18T14:00:00');
+      expect(mindbody.returnSaleToAccountCredit).toHaveBeenCalledTimes(1);
+      expect(db.logError).toHaveBeenCalledWith('gift_card_return_failed', expect.stringMatching(/never twice/), '', expect.any(String));
+      expect(db.markConversationEscalated).toHaveBeenCalledWith(PHONE, expect.stringMatching(/Return gift-card sale 22800/));
+      expect(r.policy_note).toMatch(/our team will put the amount back/);
+    });
+
+    test('a reschedule keeps the payment and asks the team to link it', async () => {
+      await cancelPaid('2026-12-18T14:00:00', { is_reschedule: true });
+      expect(mindbody.returnSaleToAccountCredit).not.toHaveBeenCalled();
+      expect(db.markConversationEscalated).toHaveBeenCalledWith(PHONE, expect.stringMatching(/link sale 22800/));
+    });
   });
 });

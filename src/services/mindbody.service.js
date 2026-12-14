@@ -1149,9 +1149,106 @@ async function getGiftCardBalanceCents(barcodeId) {
   });
 }
 
+/**
+ * The single-session pricing option ("Tailored Massage - 60 min", Count 1)
+ * whose price matches what we charge. Paying a booking with a gift card buys
+ * this option, so it must be the 1x option at our price — never a 3-pack or
+ * the €0 ClassPass option (both exist for the same session type, seen
+ * 14 Dec 2026). null when there is no exact match: the caller then leaves the
+ * redemption to the desk.
+ */
+const pricingOptionCache = new Map();
+async function findSinglePricingOption(sessionTypeId, priceCents) {
+  const key = `${sessionTypeId}:${priceCents}`;
+  if (pricingOptionCache.has(key)) return pricingOptionCache.get(key);
+  const services = await withRetry(async () => {
+    const headers = await authHeaders();
+    const res = await api.get('/sale/services', { headers, params: { SessionTypeIds: [sessionTypeId], limit: 200 } });
+    return res.data?.Services || [];
+  });
+  const matches = services.filter(s => Number(s.Count) === 1 && Math.round(Number(s.Price) * 100) === priceCents);
+  const id = matches.length === 1 ? String(matches[0].Id) : null;
+  pricingOptionCache.set(key, id);
+  return id;
+}
+
+// A payment is never retried: a 5xx or timeout can hide a sale that went
+// through, and a second try would take the amount off the card twice. Only an
+// expired token (401, rejected before anything happens) is retried.
+async function postSaleOnce(path, body) {
+  const send = async () => api.post(path, body, { headers: await authHeaders(), timeout: 30000 });
+  try {
+    return await send();
+  } catch (err) {
+    if (err.response?.status === 401) {
+      userToken = null;
+      tokenExpiry = null;
+      return send();
+    }
+    throw err;
+  }
+}
+
+function saleOutcomeUnknown(err) {
+  const status = err.response?.status;
+  return !status || status >= 500;
+}
+
+/**
+ * Pay one booked appointment with a gift card: buys the 1x pricing option and
+ * applies it to the appointment. Returns the Mindbody sale id. An error with
+ * code 'SALE_OUTCOME_UNKNOWN' means Mindbody did not answer clearly — the card
+ * may or may not have been charged, so nobody may simply try again.
+ */
+async function payAppointmentWithGiftCard({ clientId, appointmentId, pricingOptionId, amountCents, cardNumber }) {
+  try {
+    const res = await postSaleOnce('/sale/checkoutshoppingcart', {
+      ClientId: String(clientId),
+      Test: false,
+      InStore: true,
+      SendEmail: false,
+      LocationId: 1,
+      Items: [{
+        Item: { Type: 'Service', Metadata: { Id: Number(pricingOptionId) } },
+        Quantity: 1,
+        AppointmentIds: [Number(appointmentId)],
+      }],
+      Payments: [{ Type: 'GiftCard', Metadata: { Amount: amountCents / 100, CardNumber: String(cardNumber) } }],
+    });
+    const saleId = res.data?.ShoppingCart?.SaleId;
+    if (!saleId) {
+      const e = new Error('Checkout returned no sale id');
+      e.code = 'SALE_OUTCOME_UNKNOWN';
+      throw e;
+    }
+    return String(saleId);
+  } catch (err) {
+    if (err.code !== 'SALE_OUTCOME_UNKNOWN' && saleOutcomeUnknown(err)) err.code = 'SALE_OUTCOME_UNKNOWN';
+    throw err;
+  }
+}
+
+/**
+ * Return a whole sale; Mindbody puts the amount on the client's account
+ * credit (per Mindbody API support, 11 Dec 2026). Used for a gift-card
+ * booking cancelled in time: the card itself cannot be topped up again.
+ */
+async function returnSaleToAccountCredit(saleId) {
+  try {
+    const res = await postSaleOnce('/sale/returnsale', { SaleId: Number(saleId) });
+    return res.data;
+  } catch (err) {
+    if (saleOutcomeUnknown(err)) err.code = 'SALE_OUTCOME_UNKNOWN';
+    throw err;
+  }
+}
+
 module.exports = {
   RESOURCE_MAP,
   getGiftCardBalanceCents,
+  findSinglePricingOption,
+  payAppointmentWithGiftCard,
+  returnSaleToAccountCredit,
   getServices,
   getSessionTypeNames,
   findClientAppointmentAt,
