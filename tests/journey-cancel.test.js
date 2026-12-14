@@ -25,7 +25,7 @@ jest.mock('../src/services/mindbody.service', () => {
     getClientByPhone: jest.fn(), findAvailableStaffForTime: jest.fn(), getRoomOccupancy: jest.fn(),
     invalidateRoomOccupancy: jest.fn(), getStaff: jest.fn().mockResolvedValue([{ Id: 5, Name: 'Lisa' }]),
     addAppointment: jest.fn(), cancelAppointment: jest.fn(), updateAppointmentNotes: jest.fn().mockResolvedValue(true),
-    findClientAppointmentAt: jest.fn(), getBookableItems: jest.fn(),
+    findClientAppointmentAt: jest.fn(), getBookableItems: jest.fn(), addAccountCredit: jest.fn(),
   };
 });
 jest.mock('../src/services/payment.service', () => ({
@@ -98,7 +98,7 @@ beforeEach(() => {
     return { rows: [] };
   });
 });
-afterEach(() => jest.useRealTimers());
+afterEach(() => { jest.useRealTimers(); delete process.env.MINDBODY_CREDIT_PAYMENT_METHOD_ID; });
 
 test('paid: cancelling one treatment cancels only that one (team, 3 Dec 2026)', async () => {
   const jid = await bookAndPay();
@@ -215,4 +215,54 @@ test('a journey already with the team is not cancelled by the bot', async () => 
   const r = await cancel([7002]);
   expect(r.error).toBe('journey_with_team');
   expect(mindbody.cancelAppointment).not.toHaveBeenCalled();
+});
+
+// Mindbody's API team confirmed (11 Dec 2026) that credit can be added through
+// the API. With the team's custom payment method set, the bot adds it itself;
+// without it, or when Mindbody says no, the team adds it by hand as before.
+describe('credit added by the bot (MINDBODY_CREDIT_PAYMENT_METHOD_ID set)', () => {
+  beforeEach(() => {
+    process.env.MINDBODY_CREDIT_PAYMENT_METHOD_ID = '17';
+    mindbody.cancelAppointment.mockResolvedValue({ Status: 'Cancelled', ClientId: '100555' });
+    mindbody.addAccountCredit.mockReset().mockResolvedValue({ AmountPaid: 40.5 });
+  });
+
+  test('adds the credit on the guest\'s own profile; the guest hears it is there now', async () => {
+    await bookAndPay();
+    await cancel([7002]);
+    expect(mindbody.addAccountCredit).toHaveBeenCalledTimes(1);
+    expect(mindbody.addAccountCredit).toHaveBeenCalledWith({ clientId: '100555', amountCents: 4050, paymentMethodId: '17' });
+    expect(email.sendCreditRequestEmail.mock.calls[0][0].added).toBe(true);
+    const whatsapp = require('../src/services/whatsapp.service');
+    const sent = whatsapp.sendText.mock.calls.map(c => c[1]).join('\n');
+    expect(sent).toMatch(/You now have €40\.50 as credit/);
+    expect(sent).not.toMatch(/Our team will add it/);
+  });
+
+  test('switched off: the team adds it, as before', async () => {
+    delete process.env.MINDBODY_CREDIT_PAYMENT_METHOD_ID;
+    await bookAndPay();
+    await cancel([7002]);
+    expect(mindbody.addAccountCredit).not.toHaveBeenCalled();
+    expect(email.sendCreditRequestEmail.mock.calls[0][0].added).toBe(false);
+  });
+
+  test('Mindbody gives no clear answer: not retried, flagged, the team adds it', async () => {
+    mindbody.addAccountCredit.mockRejectedValue(Object.assign(new Error('timeout'), { code: 'CREDIT_OUTCOME_UNKNOWN' }));
+    await bookAndPay();
+    await cancel([7002]);
+    expect(mindbody.addAccountCredit).toHaveBeenCalledTimes(1);
+    expect(db.logError).toHaveBeenCalledWith('journey_credit_failed', expect.stringMatching(/never twice/), '', expect.any(String));
+    expect(email.sendCreditRequestEmail.mock.calls[0][0].added).toBe(false);
+    const whatsapp = require('../src/services/whatsapp.service');
+    expect(whatsapp.sendText.mock.calls.map(c => c[1]).join('\n')).toMatch(/Our team will add it/);
+  });
+
+  test('no client id in Mindbody\'s cancel reply: the team adds it', async () => {
+    mindbody.cancelAppointment.mockResolvedValue({ Status: 'Cancelled' });
+    await bookAndPay();
+    await cancel([7002]);
+    expect(mindbody.addAccountCredit).not.toHaveBeenCalled();
+    expect(email.sendCreditRequestEmail.mock.calls[0][0].added).toBe(false);
+  });
 });

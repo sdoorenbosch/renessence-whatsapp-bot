@@ -1133,7 +1133,43 @@ async function addClientToClass(clientId, classId) {
   });
 }
 
+/**
+ * Put credit on a client's account (Mindbody PurchaseAccountCredit, per their
+ * API support, 11 Dec 2026). The money was already paid through Stripe, so
+ * the "payment" is a custom payment method the team made for that in
+ * Mindbody — never Cash, which would skew the till. Sent once: a 5xx or a
+ * timeout can hide credit that was added, and a retry could add it twice;
+ * such an error gets code 'CREDIT_OUTCOME_UNKNOWN'.
+ */
+async function addAccountCredit({ clientId, amountCents, paymentMethodId }) {
+  const body = {
+    ClientId: String(clientId),
+    LocationId: 1,
+    Test: false,
+    SendEmailReceipt: false,
+    PaymentInfo: { Type: 'Custom', Metadata: { Amount: amountCents / 100, Id: Number(paymentMethodId) } },
+  };
+  const send = async () => api.post('/sale/purchaseaccountcredit', body, { headers: await authHeaders(), timeout: 30000 });
+  try {
+    let res;
+    try {
+      res = await send();
+    } catch (err) {
+      if (err.response?.status !== 401) throw err;
+      userToken = null;
+      tokenExpiry = null;
+      res = await send();
+    }
+    return res.data;
+  } catch (err) {
+    const status = err.response?.status;
+    if (!status || status >= 500) err.code = 'CREDIT_OUTCOME_UNKNOWN';
+    throw err;
+  }
+}
+
 module.exports = {
+  addAccountCredit,
   RESOURCE_MAP,
   getServices,
   getSessionTypeNames,

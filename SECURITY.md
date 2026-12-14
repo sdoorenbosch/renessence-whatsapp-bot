@@ -1,5 +1,5 @@
 # Veiligheid
-Laatste check: 2026-12-03, scope diff (journeys, teambesluiten 3 dec) op basis van de repo-check van 2026-11-25 (commit 428dc50)
+Laatste check: 2026-12-14, scope diff (tegoed automatisch bij combinaties) en 2026-12-03 (journeys, teambesluiten 3 dec) op basis van de repo-check van 2026-11-25 (commit 428dc50)
 
 | Cat | Status | Open |
 |---|---|---|
@@ -38,3 +38,9 @@ Annuleren per behandeling met tegoed, naam, upsell, 2 personen, live vanaf 15 de
 - [B4/D9] gefixt na de automatische review: annuleren wordt geweigerd zolang de betaling van een journey verwerkt wordt (paying), en bij paid_unbooked/needs_review gaat het naar het team; zo kan status of tegoed niet uit de pas lopen (tests/journey-cancel.test.js).
 - 2026-12-03 diff-check keuzevraag (alleen deze / combinatie): alleen prompttekst en een knop-decode, geen nieuwe tools of data; scanner niets nieuws.
 - 2026-12-03 diff-check dag-vraag: find_journey_times zoekt pas als de gast zelf een dag noemde (regex op de eigen tekst van de gast, decoder-hints tellen niet mee); geen nieuwe data of routes.
+
+## Diff-check tegoed automatisch bij combinaties (2026-12-14)
+Scanner (`--deps`): geen nieuwe meldingen in de diff; alleen de bekende uitzonderingen en open punten hierboven.
+- [B] Tegoed gaat naar het Mindbody-profiel van de afspraak zelf (ClientId uit Mindbody's eigen annuleer-antwoord), niet naar een id van het model. Bedrag komt uit de betaalde rij in de database.
+- [D2] Eén poging: bij een 5xx of time-out geen tweede (dubbel tegoed), maar een melding (`journey_credit_failed`) en het team zet het er met de hand op.
+- Betaalwijze is een eigen "custom payment method" in Mindbody, niet Cash, zodat de kas klopt. Staat uit tot `MINDBODY_CREDIT_PAYMENT_METHOD_ID` is gezet (Samuel/team).
