@@ -274,20 +274,24 @@ async function sendRefundNotificationEmail({ customerName, customerPhone, servic
  * hours ahead. No refund (team meeting, 3 Dec 2026: partial Stripe refunds are
  * too fiddly): the welcome team puts the amount on the guest's account as credit.
  */
-async function sendCreditRequestEmail({ customerName, customerPhone, serviceName, dateTime, amountCents }) {
+// added: true when the bot already put the credit on the account in Mindbody
+// (then this mail is only for the team's records).
+async function sendCreditRequestEmail({ customerName, customerPhone, serviceName, dateTime, amountCents, added = false }) {
   const toEmail = settings.teamInbox();
   const amountFormatted = amountCents ? `€${(amountCents / 100).toFixed(2)}` : 'unknown';
-  const subject = `Credit to add — ${escapeHtml(customerName || customerPhone)} — ${escapeHtml(amountFormatted)}`;
+  const subject = `${added ? 'Credit added' : 'Credit to add'} — ${escapeHtml(customerName || customerPhone)} — ${escapeHtml(amountFormatted)}`;
   const html = `
     <div style="font-family:Arial,sans-serif; max-width:600px; margin:0 auto;">
-      <h2 style="color:#C43E3E;">Add credit to the client's account</h2>
-      <p>A guest cancelled treatment(s) from a paid combination more than 24 hours ahead. Per policy there is no refund: please add this amount as credit to their Mindbody account. The bot told the guest the credit is coming.</p>
+      <h2 style="color:#C43E3E;">${added ? 'Credit added to the client\'s account' : 'Add credit to the client\'s account'}</h2>
+      <p>${added
+        ? 'A guest cancelled treatment(s) from a paid combination more than 24 hours ahead. Per policy there is no refund: the bot has already added this amount as account credit in Mindbody. Nothing to do.'
+        : 'A guest cancelled treatment(s) from a paid combination more than 24 hours ahead. Per policy there is no refund: please add this amount as credit to their Mindbody account. The bot told the guest the credit is coming.'}</p>
       <table style="border-collapse:collapse; width:100%;">
         <tr><td style="padding:8px; font-weight:bold; border-bottom:1px solid #eee;">Customer</td><td style="padding:8px; border-bottom:1px solid #eee;">${escapeHtml(customerName || 'Unknown')}</td></tr>
         <tr><td style="padding:8px; font-weight:bold; border-bottom:1px solid #eee;">Phone (WhatsApp)</td><td style="padding:8px; border-bottom:1px solid #eee;"><a href="https://wa.me/${escapeHtml(customerPhone)}">+${escapeHtml(customerPhone)}</a></td></tr>
         <tr><td style="padding:8px; font-weight:bold; border-bottom:1px solid #eee;">Cancelled</td><td style="padding:8px; border-bottom:1px solid #eee;">${escapeHtml(serviceName)}</td></tr>
         <tr><td style="padding:8px; font-weight:bold; border-bottom:1px solid #eee;">Date</td><td style="padding:8px; border-bottom:1px solid #eee;">${escapeHtml(dateTime)}</td></tr>
-        <tr><td style="padding:8px; font-weight:bold;">Credit to add</td><td style="padding:8px;">${escapeHtml(amountFormatted)}</td></tr>
+        <tr><td style="padding:8px; font-weight:bold;">${added ? 'Credit added' : 'Credit to add'}</td><td style="padding:8px;">${escapeHtml(amountFormatted)}</td></tr>
       </table>
       <p style="color:#888; font-size:12px; margin-top:24px;">Sent automatically by Renessence WhatsApp Bot</p>
     </div>

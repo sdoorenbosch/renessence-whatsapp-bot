@@ -3458,10 +3458,15 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
         if (journey && bookingRow) {
           // Collected per journey; one credit request goes out after the loop.
           if (!is_reschedule && !chargedInFull) {
-            const acc = journeyCredits.get(journey.id) || { journey, cents: 0, names: [] };
+            // Per journey AND per guest: in a booking for two, each guest's
+            // treatments sit on their own Mindbody profile, so each one's
+            // credit goes there.
+            const clientId = cancelledApt?.ClientId ? String(cancelledApt.ClientId) : null;
+            const key = `${journey.id}:${clientId || ''}`;
+            const acc = journeyCredits.get(key) || { journey, clientId, cents: 0, names: [] };
             acc.cents += Number(bookingRow.amount_cents) || 0;
             acc.names.push(jx.startFor(id) ? `${bookingRow.service_name} ${String(jx.startFor(id)).slice(11, 16)}` : bookingRow.service_name);
-            journeyCredits.set(journey.id, acc);
+            journeyCredits.set(key, acc);
           }
           bookingRow = null;
         }
@@ -3517,9 +3522,24 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
   }
 
   if (jx.journeys.length) await journeyService.settleAfterCancel(jx.journeys, cancelled);
-  for (const { journey, cents, names } of journeyCredits.values()) {
+  for (const { journey, clientId, cents, names } of journeyCredits.values()) {
     const label = `${journeyService.journeyName(journey)} combination: ${names.join(', ')}`;
-    teamReasons.push(`Credit to add: ${label}`);
+    // The bot adds the credit itself when the team has set up the custom
+    // payment method for it (MINDBODY_CREDIT_PAYMENT_METHOD_ID). Without it,
+    // without a client id, or when Mindbody says no, the team adds it by hand
+    // as before. An unclear answer is never retried (credit twice) — flagged.
+    let added = false;
+    const methodId = process.env.MINDBODY_CREDIT_PAYMENT_METHOD_ID;
+    if (methodId && clientId && cents > 0) {
+      try {
+        await mindbodyService.addAccountCredit({ clientId, amountCents: cents, paymentMethodId: methodId });
+        added = true;
+      } catch (creditErr) {
+        const mbMsg = creditErr.response?.data?.Error?.Message || creditErr.message;
+        db.logError('journey_credit_failed', `Adding €${cents / 100} account credit for ${from} (${label}, client ${clientId}) ${creditErr.code === 'CREDIT_OUTCOME_UNKNOWN' ? 'got no clear answer' : 'failed'}: ${mbMsg}. CHECK the client's account in Mindbody and add it if missing — never twice.`, '', JSON.stringify({ journeyId: journey.id, clientId }));
+      }
+    }
+    if (!added) teamReasons.push(`Credit to add: ${label}`);
     try {
       await emailService.sendCreditRequestEmail({
         customerName: journey.customer_name || customerName,
@@ -3527,6 +3547,7 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
         serviceName: label,
         dateTime: journey.steps?.[0]?.dateTime,
         amountCents: cents,
+        added,
       });
     } catch (mailErr) {
       db.logError('credit_request_failed', `Credit owed to ${from} for ${label} (€${cents / 100}) — the team email FAILED: ${mailErr.message}. MANUAL REVIEW: add the credit.`, '', JSON.stringify({ journeyId: journey.id }));
@@ -3536,8 +3557,12 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
     await whatsappService.sendText(
       from,
       lang === 'nl'
-        ? `Je krijgt ${amount} tegoed op je account, te gebruiken bij een volgend bezoek. Ons team zet het er binnen een paar werkdagen op.`
-        : `You'll receive ${amount} as credit on your account, to use on a next visit. Our team will add it within a few business days.`
+        ? (added
+          ? `Je hebt nu ${amount} tegoed op je account, te gebruiken bij een volgend bezoek.`
+          : `Je krijgt ${amount} tegoed op je account, te gebruiken bij een volgend bezoek. Ons team zet het er binnen een paar werkdagen op.`)
+        : (added
+          ? `You now have ${amount} as credit on your account, to use on a next visit.`
+          : `You'll receive ${amount} as credit on your account, to use on a next visit. Our team will add it within a few business days.`)
     ).catch(err => logger.error('Journey credit message failed:', err.message));
   }
 
