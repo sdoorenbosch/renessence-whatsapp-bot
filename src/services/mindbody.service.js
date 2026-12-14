@@ -1228,27 +1228,11 @@ async function payAppointmentWithGiftCard({ clientId, appointmentId, pricingOpti
   }
 }
 
-/**
- * Return a whole sale; Mindbody puts the amount on the client's account
- * credit (per Mindbody API support, 11 Dec 2026). Used for a gift-card
- * booking cancelled in time: the card itself cannot be topped up again.
- */
-async function returnSaleToAccountCredit(saleId) {
-  try {
-    const res = await postSaleOnce('/sale/returnsale', { SaleId: Number(saleId) });
-    return res.data;
-  } catch (err) {
-    if (saleOutcomeUnknown(err)) err.code = 'SALE_OUTCOME_UNKNOWN';
-    throw err;
-  }
-}
-
 module.exports = {
   RESOURCE_MAP,
   getGiftCardBalanceCents,
   findSinglePricingOption,
   payAppointmentWithGiftCard,
-  returnSaleToAccountCredit,
   getServices,
   getSessionTypeNames,
   findClientAppointmentAt,

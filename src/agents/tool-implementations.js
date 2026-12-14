@@ -74,7 +74,7 @@ const GIFT_CARD_TO_TEAM = (why) => ({
   error: 'gift_card_to_team',
   message: `Nothing was booked (${why}). Do NOT retry with the gift card and never mention a balance. Tell the customer kindly that our team will arrange this booking with their gift card, then call forward_gift_card_request with the card number, the treatment and the day/time they chose.`,
 });
-const GIFT_CARD_REDEEMED_NOTE = 'Booked and paid: the amount was redeemed from the gift card. Confirm warmly: there is NO payment link, nothing to pay and they do not need to bring the gift card. Cancelling more than 24 hours ahead returns the amount as credit on their Renessence account; a no-show or a later cancel is not returned.';
+const GIFT_CARD_REDEEMED_NOTE = 'Booked and paid: the amount was redeemed from the gift card. Confirm warmly: there is NO payment link, nothing to pay and they do not need to bring the gift card. Cancelling more than 24 hours ahead gets the amount back as credit on their Renessence account (our team arranges it); a no-show or a later cancel is not returned.';
 
 /**
  * Take the amount off the gift card in Mindbody right after booking (only
@@ -3117,7 +3117,6 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
   // Cancelled inside 24 hours / after the appointment took place (decided
   // below, per appointment).
   const cancelledLate = [];
-  const creditReturned = [];
   const creditPending = [];
   const cancelledAfterStart = [];
   // Why the team has to look at this chat. The dashboard keeps ONE reason per
@@ -3236,28 +3235,20 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
         // nothing stays reserved.
         const cancelStatus = giftRow && !giftPaid && chargedInFull ? 'gift_card_owed' : 'cancelled';
 
-        // Paid from the card and cancelled in time: the whole sale goes back
-        // as account credit (the card itself can't be topped up via the API).
-        // Not retried on an unclear answer — a second return could double the
-        // credit; the team checks instead.
-        let creditBack = null;
+        // Paid from the card and cancelled in time: the amount goes back as
+        // account credit — but by the team, never automatically. A card
+        // number is all it takes to book with a card, so an automatic return
+        // would let anyone who knows a number turn someone else's card into
+        // credit on their own account (security review, 14 Dec 2026). The
+        // team checks the guest is the card's owner, then returns the sale.
+        if (giftPaid && !chargedInFull && !is_reschedule) {
+          creditPending.push(id);
+          teamReasons.push(`Gift-card paid booking cancelled in time: check the guest owns the card, then return sale ${giftRow.mindbody_sale_id} as account credit (€${(giftRow.amount_cents || 0) / 100})`);
+        }
         // A reschedule keeps the payment: the team links the paid session
         // to the new appointment (nothing is returned).
         if (giftPaid && !chargedInFull && is_reschedule) {
           teamReasons.push(`Gift-card paid booking moved: link sale ${giftRow.mindbody_sale_id} to the new appointment`);
-        }
-        if (giftPaid && !chargedInFull && !is_reschedule) {
-          try {
-            await mindbodyService.returnSaleToAccountCredit(giftRow.mindbody_sale_id);
-            creditBack = 'done';
-            creditReturned.push(id);
-          } catch (retErr) {
-            creditBack = 'failed';
-            creditPending.push(id);
-            const mbMsg = retErr.response?.data?.Error?.Message || retErr.message;
-            teamReasons.push(`Return gift-card sale ${giftRow.mindbody_sale_id} as account credit (€${(giftRow.amount_cents || 0) / 100})`);
-            db.logError('gift_card_return_failed', `Apt ${id} (${from}) was paid with a gift card (sale ${giftRow.mindbody_sale_id}) and cancelled in time, but returning the sale ${retErr.code === 'SALE_OUTCOME_UNKNOWN' ? 'got no clear answer' : 'failed'}: ${mbMsg}. CHECK in Mindbody and return it as account credit if not done — never twice.`, '', JSON.stringify({ appointmentId: id, saleId: giftRow.mindbody_sale_id }));
-          }
         }
         db.query(
           `UPDATE booking_events SET status = $2, cancelled_at = NOW(), cancel_reason = 'customer' WHERE mindbody_appointment_id = $1`,
@@ -3285,9 +3276,7 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
           statusNote: giftPaid
             ? (chargedInFull
               ? `This booking was already PAID from a gift card (Mindbody sale ${giftRow.mindbody_sale_id}) and was cancelled inside 24 hours: the payment is kept, nothing to redeem or return.`
-              : creditBack === 'done'
-                ? `This booking was paid from a gift card (Mindbody sale ${giftRow.mindbody_sale_id}) and cancelled in time: the bot returned the sale, so €${(giftRow.amount_cents || 0) / 100} is now account credit for the guest. Nothing to do.`
-                : `This booking was paid from a gift card (Mindbody sale ${giftRow.mindbody_sale_id}) and cancelled in time, but returning the sale did NOT go through automatically: please return it as account credit (€${(giftRow.amount_cents || 0) / 100}) — check first that it was not already returned.`)
+              : `This booking was paid from a gift card (Mindbody sale ${giftRow.mindbody_sale_id}) and cancelled in time. Please check the guest is the card's owner (anyone with the number can book with it), then return the sale as account credit (€${(giftRow.amount_cents || 0) / 100}). The bot told the guest the team will arrange the credit.`)
             : giftRow
             ? (chargedInFull
               ? `This booking was paid with a GIFT CARD and was cancelled inside 24 hours: please redeem €${(giftRow.amount_cents || 0) / 100} from the gift card (the number is in the Mindbody appointment note). The guest agreed to this before confirming.`
@@ -3359,7 +3348,6 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
   const notes = [];
   if (cancelledLate.length > 0) notes.push(`${CANCELLED_LATE_NOTE}${onlyFor(cancelledLate)}`);
   if (cancelledAfterStart.length > 0) notes.push(`${CANCELLED_AFTER_START_NOTE}${onlyFor(cancelledAfterStart)}`);
-  if (creditReturned.length > 0) notes.push(`Paid with a gift card: the amount is now credit on the customer's Renessence account, usable for a next booking at reception. Tell them that; it does not go back onto the gift card itself.${onlyFor(creditReturned)}`);
   if (creditPending.length > 0) notes.push(`Paid with a gift card: our team will put the amount back as credit on the customer's Renessence account. Tell them that; do not promise a timeline.${onlyFor(creditPending)}`);
   return {
     cancelled,

@@ -416,7 +416,7 @@ async function sendGiftCardBookedEmail({ customerName, customerPhone, giftCardNu
   let intro;
   if (redeemed === 'yes') {
     subject = `Gift card booking — already paid ${euros} — ${who}`;
-    intro = `The bot booked this appointment and <strong>already redeemed ${escapeHtml(euros)} from the gift card in Mindbody</strong> (sale ${escapeHtml(String(saleId))}). Nothing to redeem at the desk. A cancel more than 24 hours ahead is returned as account credit by the bot; a no-show or a later cancel keeps the payment.`;
+    intro = `The bot booked this appointment and <strong>already redeemed ${escapeHtml(euros)} from the gift card in Mindbody</strong> (sale ${escapeHtml(String(saleId))}). Nothing to redeem at the desk. If the guest cancels more than 24 hours ahead, you will get a separate request to return it as account credit (after checking the guest owns the card); a no-show or a later cancel keeps the payment.`;
   } else if (redeemed === 'unknown') {
     subject = `CHECK gift card payment ${euros} — ${who}`;
     intro = `The bot booked this appointment and tried to redeem ${escapeHtml(euros)} from the gift card, but <strong>Mindbody gave no clear answer</strong>. Please check the client's sales in Mindbody: if there is no gift-card sale for this appointment, redeem ${escapeHtml(euros)} at the visit (also on a no-show or a cancel inside 24 hours). Do not redeem twice.`;

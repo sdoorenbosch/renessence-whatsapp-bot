@@ -159,8 +159,8 @@ const TERMS = {
 };
 // With automatic redemption on, the bot takes the amount off the card in
 // Mindbody right after booking. A card can't be topped up again through the
-// API, so a cancel in time returns the amount as account credit (Mindbody
-// ReturnSale, per their API support, 11 Dec 2026).
+// API, so a cancel in time gets the amount back as account credit — done by
+// the team after checking the guest owns the card (see toolCancelAppointments).
 const TERMS_AUTO = {
   nl: '🎁 Je betaalt met je cadeaubon: we schrijven het bedrag meteen van je cadeaubon af. Annuleer je meer dan 24 uur voor je afspraak, dan krijg je het bedrag terug als tegoed op je Renessence-account. Kom je niet, of annuleer je binnen 24 uur, dan krijg je het niet terug.',
   en: "🎁 You're paying with your gift card: we redeem the amount from your gift card right away. If you cancel more than 24 hours before your appointment, you get the amount back as credit on your Renessence account. If you don't show up, or cancel within 24 hours, it is not returned.",

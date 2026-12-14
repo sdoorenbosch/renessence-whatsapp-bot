@@ -33,7 +33,6 @@ jest.mock('../src/services/mindbody.service', () => ({
   searchClientByEmail: jest.fn().mockResolvedValue(null),
   findSinglePricingOption: jest.fn(),
   payAppointmentWithGiftCard: jest.fn(),
-  returnSaleToAccountCredit: jest.fn(),
   updateAppointmentNotes: jest.fn().mockResolvedValue({}),
 }));
 jest.mock('../src/data/database', () => ({
@@ -99,7 +98,6 @@ beforeEach(() => {
   mindbody.addAppointment.mockResolvedValue({ Id: 5501 });
   mindbody.findSinglePricingOption.mockResolvedValue('100037');
   mindbody.payAppointmentWithGiftCard.mockResolvedValue('22800');
-  mindbody.returnSaleToAccountCredit.mockResolvedValue({});
   delete process.env.GIFT_CARD_AUTO_REDEEM;
 });
 afterEach(() => { jest.useRealTimers(); delete process.env.GIFT_CARD_AUTO_REDEEM; });
@@ -348,8 +346,10 @@ describe('cancelling a gift-card booking', () => {
 
 // After Mindbody's API team confirmed (11 Dec 2026) that a gift card can pay
 // through the API: with GIFT_CARD_AUTO_REDEEM=on the bot takes the amount off
-// the card right after booking, and a cancel in time returns it as account
-// credit. Whatever goes wrong there, the booking stands and the desk redeems
+// the card right after booking. A cancel in time gets it back as account
+// credit, but via the team after an ownership check: an automatic return
+// would turn anyone's known card number into credit on their own account
+// (security review, 14 Dec 2026). Whatever goes wrong there, the booking stands and the desk redeems
 // as in the first version — and a payment is never sent twice.
 describe('redeeming the card automatically (GIFT_CARD_AUTO_REDEEM=on)', () => {
   beforeEach(() => { process.env.GIFT_CARD_AUTO_REDEEM = 'on'; });
@@ -429,34 +429,23 @@ describe('redeeming the card automatically (GIFT_CARD_AUTO_REDEEM=on)', () => {
       return toolCancelAppointments(PHONE, { appointment_ids: [5501], ...opts });
     };
 
-    test('in time: the sale goes back as account credit and the guest is told', async () => {
+    test('in time: nothing is returned automatically — the team checks ownership, then gives credit', async () => {
       const r = await cancelPaid('2026-12-18T14:00:00');
-      expect(mindbody.returnSaleToAccountCredit).toHaveBeenCalledWith('22800');
       expect(db.query).toHaveBeenCalledWith(expect.stringMatching(/UPDATE booking_events SET status = \$2/), [5501, 'cancelled']);
-      expect(r.policy_note).toMatch(/credit on the customer's Renessence account/);
-      expect(email.sendCancellationNotificationEmail).toHaveBeenCalledWith(expect.objectContaining({ statusNote: expect.stringMatching(/returned the sale.*account credit/) }));
+      expect(db.markConversationEscalated).toHaveBeenCalledWith(PHONE, expect.stringMatching(/check the guest owns the card, then return sale 22800 as account credit/));
+      expect(email.sendCancellationNotificationEmail).toHaveBeenCalledWith(expect.objectContaining({ statusNote: expect.stringMatching(/check the guest is the card's owner/) }));
+      expect(r.policy_note).toMatch(/our team will put the amount back/);
     });
 
     test('inside 24 hours: the payment is kept, nothing is returned or held', async () => {
       const r = await cancelPaid('2026-12-10T18:00:00');
-      expect(mindbody.returnSaleToAccountCredit).not.toHaveBeenCalled();
       expect(db.query).toHaveBeenCalledWith(expect.stringMatching(/UPDATE booking_events SET status = \$2/), [5501, 'cancelled']);
       expect(db.markConversationEscalated).toHaveBeenCalledWith(PHONE, expect.stringMatching(/already paid from the gift card/));
       expect(r.within24h).toBe(true);
     });
 
-    test('the return fails: the team is asked to do it, the guest hears the team will', async () => {
-      mindbody.returnSaleToAccountCredit.mockRejectedValue(new Error('500'));
-      const r = await cancelPaid('2026-12-18T14:00:00');
-      expect(mindbody.returnSaleToAccountCredit).toHaveBeenCalledTimes(1);
-      expect(db.logError).toHaveBeenCalledWith('gift_card_return_failed', expect.stringMatching(/never twice/), '', expect.any(String));
-      expect(db.markConversationEscalated).toHaveBeenCalledWith(PHONE, expect.stringMatching(/Return gift-card sale 22800/));
-      expect(r.policy_note).toMatch(/our team will put the amount back/);
-    });
-
     test('a reschedule keeps the payment and asks the team to link it', async () => {
       await cancelPaid('2026-12-18T14:00:00', { is_reschedule: true });
-      expect(mindbody.returnSaleToAccountCredit).not.toHaveBeenCalled();
       expect(db.markConversationEscalated).toHaveBeenCalledWith(PHONE, expect.stringMatching(/link sale 22800/));
     });
   });
