@@ -1,5 +1,7 @@
 # Veiligheid
-Laatste check: 2026-12-03, scope diff (journeys, teambesluiten 3 dec) op basis van de repo-check van 2026-11-25 (commit 428dc50)
+Laatste check: 2026-12-15, merge van main (commit e9e9fa9) in branch journeys, scope diff. Journeys gecheckt 2026-12-03 (teambesluiten 3 dec) op basis van de repo-check van 2026-11-25 (commit 428dc50).
+
+Diff-check 2026-12-12: nieuwe settings-sectie `added_treatments` en twee routes onder `/api/dashboard` (achter de bestaande Bearer-check): `GET /added-treatments/candidates` (alleen-lezen uit Mindbody) en `POST /added-treatments/check` (vraagt ook het edit-wachtwoord, constant-time vergeleken; boekt, stuurt en rekent niets). Alles wat het team invult gaat door de server-validator (prijs €1 tot €1000 in hele euro, WhatsApp-limieten, geen bestaande treatment overschrijven, eerst-betalen vereist een kamer). Een concept is voor gasten niet te checken of te boeken (ook niet tijdens de check). Bedragen komen nog steeds uit PRICE_MAP. Scanner: alleen de bekende uitzonderingen.
 
 | Cat | Status | Open |
 |---|---|---|
@@ -15,6 +17,8 @@ Laatste check: 2026-12-03, scope diff (journeys, teambesluiten 3 dec) op basis v
 - [E11] Webchat heeft rate limits per minuut en per dag per IP, geen captcha. Voldoende zolang er geen misbruik is.
 
 ## Bewuste uitzonderingen
+- [D9] De teksten "What the bot should know" en "Not for" van toegevoegde treatments gaan letterlijk de systeemprompt in. Alleen teamleden met het edit-wachtwoord kunnen ze schrijven, net als FAQ en promoties; ze kunnen geen geld of boekingen sturen, want die guards zitten in code.
+- [B7] "Go live" vereist server-side geen geslaagde check (de wizard wel). Bewust: de validator bewaakt wat gevaarlijk is, de check is een gemakshulp.
 - [C5] `Math.random` in `public/widget.js` is alleen een fallback-id als de server onbereikbaar is; de server accepteert uitsluitend door hemzelf uitgegeven sessie-id's.
 - [D3] `innerHTML` in `public/widget.js`: alle dynamische tekst gaat door `escHtml`/`escAttr`.
 - [D7] Regexen in `src/agents/reply-guards.js` draaien op modeloutput van beperkte lengte, niet op vrije gebruikersinvoer.

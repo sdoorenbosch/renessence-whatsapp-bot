@@ -226,10 +226,12 @@ const RESOURCE_MAP = {
   37: [3, 4],                  // Lymphatic Drainage 60 → Massage Room 1, 2
   38: [3, 4],                  // Lymphatic Drainage 80 → Massage Room 1, 2
   41: [1],                     // Facial → Treatment Room
+  113: [1], 115: [1], 114: [1], // The other facials → Treatment Room, like the Orchid facial
   43: [1, 5],                  // Acupuncture First → Treatment Room, Well-being Studio
   44: [1, 5],                  // Acupuncture Follow-up → Treatment Room, Well-being Studio
   45: [1, 5],                  // Nervous System 60 → Treatment Room, Well-being Studio
   63: [1, 5],                  // Nervous System 80 → Treatment Room, Well-being Studio
+  118: [1, 5],                 // Stress & Muscle Release for Men (Danny) → as Nervous System
   52: [1, 5],                  // Acupuncture Follow-up 75 → Treatment Room, Well-being Studio
   109: [1],                    // Let It Go (Midgie) → Treatment Room
 };
@@ -1021,6 +1023,50 @@ async function getStaff() {
   });
 }
 
+// --- For the dashboard's "Add treatment" (added-treatments.service.js) ---
+
+/** Every session type in Mindbody (also the ones not sold online), raw. */
+async function getAllSessionTypes() {
+  return withRetry(async () => {
+    const headers = await authHeaders();
+    const res = await api.get('/site/sessiontypes', { headers, params: { Limit: 200 } });
+    return res.data.SessionTypes || [];
+  });
+}
+
+/** Mindbody pricing options (name, price, program), all pages. */
+async function getPricingOptions() {
+  const headers = await authHeaders();
+  return fetchAllPages(async (offset, limit) => withRetry(async () => {
+    const res = await api.get('/sale/services', { headers, params: { Limit: limit, Offset: offset } });
+    return { items: res.data.Services || [], total: res.data.PaginationResponse?.TotalResults };
+  }), 200, 10);
+}
+
+/**
+ * All appointments between two dates (YYYY-MM-DD), up to 5000. A week is
+ * ~400 appointments and each page of 200 takes ~2 s, so after the first page
+ * (which gives the total) the rest is fetched 5 pages at a time.
+ */
+async function getAppointmentsBetween(startDate, endDate) {
+  const headers = await authHeaders();
+  const LIMIT = 200;
+  const page = (offset) => withRetry(async () => {
+    const res = await api.get('/appointment/staffappointments', { headers, params: { StartDate: startDate, EndDate: endDate, Limit: LIMIT, Offset: offset } });
+    return { items: res.data.Appointments || [], total: res.data.PaginationResponse?.TotalResults };
+  });
+  const first = await page(0);
+  const total = Math.min(Number(first.total) || first.items.length, 5000);
+  const offsets = [];
+  for (let o = LIMIT; o < total; o += LIMIT) offsets.push(o);
+  const all = [...first.items];
+  for (let i = 0; i < offsets.length; i += 5) {
+    const pages = await Promise.all(offsets.slice(i, i + 5).map(page));
+    for (const p of pages) all.push(...p.items);
+  }
+  return all;
+}
+
 async function getResources() {
   return withRetry(async () => {
     const headers = await authHeaders();
@@ -1165,6 +1211,9 @@ module.exports = {
   getStaff,
   getActiveTimes,
   getResources,
+  getAllSessionTypes,
+  getPricingOptions,
+  getAppointmentsBetween,
   getClasses,
   addClientToClass,
 };

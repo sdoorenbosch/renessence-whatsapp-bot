@@ -21,8 +21,12 @@ const TREATMENTS = [
   { key: 'prenatal', name: 'Prenatal Massage', ids: [35, 36] },
   { key: 'lymphatic', name: 'Lymphatic Drainage', ids: [37, 38] },
   { key: 'nsr', name: 'Nervous System Reset', ids: [45, 63] },
+  { key: 'men', name: 'Stress & Muscle Release for Men', ids: [118], withWhom: 'therapist Danny Rook, 60 min' },
   { key: 'letitgo', name: 'Let It Go', ids: [109], times: '11:00, 13:00 or 15:00', withWhom: 'therapist Midgie Sikkelorum, 90 min' },
-  { key: 'facial', name: 'Renewal Facial', ids: [41] },
+  { key: 'facial', name: 'Orchid Renewal Facial', ids: [41] },
+  { key: 'facial_waterlily', name: 'Water Lily Hydration Facial', ids: [113] },
+  { key: 'facial_glow', name: 'Instant Glow Facial', ids: [115] },
+  { key: 'facial_calm', name: 'Calm & Restore Facial', ids: [114] },
   // Classes follow the Mindbody class schedule: no day setting.
   { key: 'classes', name: 'Studio Classes', ids: [83], noDays: true },
 ];
@@ -37,8 +41,10 @@ const MENU_ROWS = [
   { id: 'svc_64', name: 'Red Light Therapy', note: '15 min', ids: [64] },
   { id: 'svc_oxy', name: 'Oxygen Hydroxy', note: 'seated or lying', ids: [93, 71, 92, 94] },
   { id: 'svc_80', name: 'Hydrowave Massage', note: '25 min', ids: [80] },
-  { id: 'svc_massages', name: 'Massages', note: 'Tailored · Prenatal · Lymphatic · Nervous System · Let It Go', noPrice: true },
-  { id: 'svc_41', name: 'Renewal Facial', note: '60 min', ids: [41] },
+  { id: 'svc_massages', name: 'Massages', note: 'Tailored · Prenatal · Lymphatic · Men · Nervous System · Let It Go', noPrice: true },
+  // Four facials since Dec 2026: one row that opens the facials list (WhatsApp
+  // allows 10 rows, so each facial can't get its own row here).
+  { id: 'svc_facials', name: 'Facials', note: '60 min · Hydration · Glow · Calm · Orchid', ids: [113, 115, 114, 41] },
   { id: 'svc_83', name: 'Studio Classes', note: '60 min · Vinyasa, Pilates & more', ids: [83] },
 ];
 

@@ -59,7 +59,7 @@ describe('GET /settings', () => {
     await settings.save('notices', notice, { by: 'Fabiana' });
     const res = await get('/settings');
     expect(res.status).toBe(200);
-    expect(Object.keys(res.body.sections).sort()).toEqual(['behaviour', 'closures', 'contact', 'faq', 'hours', 'memberships', 'notices', 'packages', 'prices', 'promotions', 'treatments']);
+    expect(Object.keys(res.body.sections).sort()).toEqual(['added_treatments', 'behaviour', 'closures', 'contact', 'faq', 'hours', 'memberships', 'notices', 'packages', 'prices', 'promotions', 'treatments']);
     expect(res.body.sections.notices.value).toEqual(notice);
     expect(res.body.sections.notices.updatedBy).toBe('Fabiana');
     expect(res.body.sections.hours.default.monday).toEqual({ open: '07:00', close: '21:00' });

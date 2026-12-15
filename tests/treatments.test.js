@@ -150,7 +150,7 @@ describe('the menu name and note', () => {
     const menu = stepOneMenu(prompt());
     expect(menu).toMatch(/"svc_finn","title":"Finnish Sauna Journey","description":"€80–90 · 60 min"/);
     expect(menu).toMatch(/"svc_oxy","title":"Oxygen Hydroxy","description":"€50–95 · seated or lying"/);
-    expect(menu).toMatch(/"svc_massages","title":"Massages","description":"Tailored · Prenatal · Lymphatic · Nervous System · Let It Go"/);
+    expect(menu).toMatch(/"svc_massages","title":"Massages","description":"Tailored · Prenatal · Lymphatic · Men · Nervous System · Let It Go"/);
   });
 
   test('names and notes must fit WhatsApp', async () => {

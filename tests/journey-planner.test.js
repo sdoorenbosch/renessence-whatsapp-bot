@@ -77,10 +77,10 @@ describe('journeys config', () => {
     return mod;
   };
 
-  test('nothing is offered before a launch date is set', () => {
+  test('nothing is offered before the launch date', () => {
     const cfg = load();
     expect(cfg.activeJourneys(new Date('2026-12-01T10:00:00'))).toEqual([]);
-    expect(cfg.getJourney('recover', 'full')).toBeNull();
+    expect(cfg.getJourney('recover', 'full', { now: new Date('2026-12-14T23:00:00') })).toBeNull();
   });
 
   test('journeys are offered from launchFrom', () => {

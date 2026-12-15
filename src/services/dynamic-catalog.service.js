@@ -22,6 +22,9 @@
 
 const { PRICE_MAP } = require('./payment.service');
 const settings = require('./settings.service');
+// Registers the team's added treatments in the price/room/time maps; required
+// here so its settings listener runs before this module's rebuild.
+const addedTreatments = require('./added-treatments.service');
 const { SERVICE_NAMES } = require('../config/prices');
 const { TREATMENTS, MENU_ROWS, DAY_NAMES } = require('../config/treatments');
 
@@ -184,12 +187,13 @@ function buildGroups(priceOf = livePrice, treatments = settings.get('treatments'
       id: 'svc_massages',
       category: 'Treatments',
       display: 'Massages',
-      description: 'Tailored · Prenatal · Lymphatic · Nervous System',
-      sessionTypeIds: [31, 32, 35, 36, 37, 38, 45, 63],
+      description: 'Tailored · Prenatal · Lymphatic · Men · Nervous System',
+      sessionTypeIds: [31, 32, 35, 36, 37, 38, 118, 45, 63],
       subOptions: [
         { id: 'svc_tm',  label: 'Tailored Massage',    sessionTypeIds: [31, 32] },
         { id: 'svc_pm',  label: 'Prenatal Massage',    sessionTypeIds: [35, 36] },
         { id: 'svc_ld',  label: 'Lymphatic Drainage',  sessionTypeIds: [37, 38] },
+        { id: 'svc_118', label: 'Stress & Muscle Release', desc: `${eur(118)} · 60 min · deep tissue for men (Danny)`, sessionTypeIds: [118] },
         { id: 'svc_ns',  label: 'Nervous System Reset', sessionTypeIds: [45, 63] },
         { id: 'svc_109', label: 'Let It Go',           desc: `${eur(109)} · 90 min · psycho-energetic (${letItGoDays.length ? `${letItGoDays.map(d => DAY_NAMES[d].slice(0, 3)).join('/')}, ` : ''}Midgie)`, sessionTypeIds: [109] },
       ],
@@ -228,13 +232,28 @@ function buildGroups(priceOf = livePrice, treatments = settings.get('treatments'
         { id: 'svc_38', label: `80 min – ${eur(38)}`, sessionTypeIds: [38] },
       ],
     },
+    // Facials: one row → the four facials as a LIST → straight to the date (each is 60 min).
     {
-      id: 'svc_41',
+      id: 'svc_facials',
       category: 'Treatments',
-      display: 'Renewal Facial',
-      description: `${eur(41)} · orchid stem cell facial`,
-      sessionTypeIds: [41],
+      display: 'Facials',
+      description: `${eurRange(113, 115, 114, 41)} · 60 min`,
+      sessionTypeIds: [113, 115, 114, 41],
+      subOptions: [
+        { id: 'svc_113', label: 'Water Lily Hydration', desc: `${eur(113)} · 60 min · deep hydration for dry skin`, sessionTypeIds: [113] },
+        { id: 'svc_115', label: 'Instant Glow', desc: `${eur(115)} · 60 min · vitamin C, brightening`, sessionTypeIds: [115] },
+        { id: 'svc_114', label: 'Calm & Restore', desc: `${eur(114)} · 60 min · sensitive, red or reactive skin`, sessionTypeIds: [114] },
+        { id: 'svc_41',  label: 'Orchid Stem Cell Renewal', desc: `${eur(41)} · 60 min · botanical anti-ageing`, sessionTypeIds: [41] },
+      ],
     },
+    // Hidden entries — reached via the Facials list (svc_41 was a menu row
+    // until Dec 2026: old list taps still resolve).
+    { id: 'svc_113', category: '_hidden', display: 'Water Lily Hydration Booster', description: `${eur(113)} · 60 min · deep hydration facial`, sessionTypeIds: [113] },
+    { id: 'svc_115', category: '_hidden', display: 'Instant Glow Facial', description: `${eur(115)} · 60 min · vitamin C brightening facial`, sessionTypeIds: [115] },
+    { id: 'svc_114', category: '_hidden', display: 'Calm & Restore Facial', description: `${eur(114)} · 60 min · barrier repair for sensitive skin`, sessionTypeIds: [114] },
+    { id: 'svc_41', category: '_hidden', display: 'Orchid Renewal Facial', description: `${eur(41)} · 60 min · orchid stem cell anti-ageing facial`, sessionTypeIds: [41] },
+    // Reached via the Massages list.
+    { id: 'svc_118', category: '_hidden', display: 'Stress & Muscle Release', description: `${eur(118)} · 60 min · deep tissue massage for men (Danny)`, sessionTypeIds: [118] },
     {
       id: 'svc_acu',
       category: '_hidden', // DISCONTINUED (Sep 2026): acupuncture removed from the offer; kept so old bookings still resolve name/price
@@ -271,7 +290,43 @@ function buildGroups(priceOf = livePrice, treatments = settings.get('treatments'
       isClass: true,
     },
   ];
+  withAddedTreatments(groups, eurRange);
   return withTreatmentSettings(groups, treatments, eurRange);
+}
+
+/**
+ * Treatments the team added in the dashboard (live and not paused): their own
+ * row in the first list, a row that opens a group list ("Beauty"), or a row in
+ * the Massages or Facials list. Every one also gets a hidden entry, so a tap
+ * on it resolves to its session type. Drafts stay out of the menu.
+ */
+function withAddedTreatments(groups, eurRange) {
+  const items = addedTreatments.liveItems();
+  const sub = (i) => ({ id: `svc_${i.id}`, label: i.name, desc: [`${eurRange(i.id)} · ${i.minutes} min`, i.note].filter(Boolean).join(' · ').slice(0, 72), sessionTypeIds: [i.id] });
+  const byGroupName = new Map();
+  for (const i of items) {
+    groups.push({ id: `svc_${i.id}`, category: '_hidden', display: i.name, description: `${eurRange(i.id)} · ${i.minutes} min`, sessionTypeIds: [i.id] });
+    if (i.menu === 'row') {
+      groups.push({ id: `svc_${i.id}`, category: 'Treatments', display: i.name, description: [eurRange(i.id), i.note || `${i.minutes} min`].join(' · '), sessionTypeIds: [i.id] });
+    } else if (i.menu === 'massages' || i.menu === 'facials') {
+      const parent = groups.find(g => g.id === `svc_${i.menu}`);
+      if (parent) { parent.subOptions.push(sub(i)); parent.sessionTypeIds.push(i.id); }
+    } else {
+      if (!byGroupName.has(i.groupName)) byGroupName.set(i.groupName, []);
+      byGroupName.get(i.groupName).push(i);
+    }
+  }
+  for (const [name, list] of byGroupName) {
+    const ids = list.map(i => i.id);
+    groups.push({
+      id: `svc_grp_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
+      category: 'Treatments',
+      display: name,
+      description: [eurRange(...ids), list.map(i => i.name).join(' · ')].join(' · '),
+      sessionTypeIds: ids,
+      subOptions: list.map(sub),
+    });
+  }
 }
 
 /**
@@ -345,7 +400,7 @@ function rebuild() {
 // (it registered earlier, when this module required it).
 let builtFor = null;
 settings.onChange(() => {
-  const key = JSON.stringify([PRICE_MAP, settings.get('treatments')]);
+  const key = JSON.stringify([PRICE_MAP, settings.get('treatments'), settings.get('added_treatments')]);
   if (key === builtFor) return;
   rebuild();
   builtFor = key;

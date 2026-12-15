@@ -10,7 +10,8 @@ const paymentService = require('../services/payment.service');
 const offering = require('../config/offering');
 const journeysCfg = require('../config/journeys');
 const settings = require('../services/settings.service');
-const { renderBusinessFacts, renderPromotions, renderPackages, renderPaused } = require('./business-facts');
+const { renderBusinessFacts, renderPromotions, renderPackages, renderPaused, renderAddedTreatments } = require('./business-facts');
+const addedTreatments = require('../services/added-treatments.service');
 const { TREATMENTS, DAY_NAMES } = require('../config/treatments');
 const { LOCKED_FAQ_KEYS } = require('../config/faq');
 const { withLivePrices } = require('./kb-prices');
@@ -263,6 +264,12 @@ function massagesListRows() {
   return subs.map(sub => `         ${JSON.stringify({ id: sub.id, title: sub.label, description: sub.desc || `${eurRange(...sub.sessionTypeIds)} · 60 or 80 min` })}`).join(',\n');
 }
 
+/** The facials list (step 2), without paused facials. */
+function facialsListRows() {
+  const subs = dynamicCatalogService.getCatalog().byGroupId.svc_facials?.subOptions || [];
+  return subs.map(sub => `         ${JSON.stringify({ id: sub.id, title: sub.label, description: sub.desc })}`).join(',\n');
+}
+
 const pausedTreatmentNames = () => TREATMENTS.filter(t => settings.pausedTreatment(t.ids[0])).map(t => t.name);
 
 /** The team-order rule: its amount and worked examples follow the team's threshold and prices. */
@@ -286,10 +293,10 @@ When a customer wants TWO OR MORE treatments for one visit and their combined pr
 /** Group bookings of the therapist treatments: always a team order while two of the cheapest reach the threshold. */
 function multiPersonTeamNote() {
   const limit = paymentService.JOURNEY_TEAM_THRESHOLD_CENTS / 100;
-  const cheapest = Math.min(...[31, 35, 37, 45, 41, 109].map(euros));
+  const cheapest = Math.min(...[31, 35, 37, 45, 118, 41, 113, 115, 114, 109].map(euros));
   return 2 * cheapest >= limit
-    ? `(Massages, the facial, Nervous System Reset and Let It Go for 2+ people are always €${limit}+ → the team arranges it; see "Orders of €${limit} or more". The steps below are for the other treatments.)`
-    : `(Massages, the facial, Nervous System Reset and Let It Go for 2+ people: add up the prices — from €${limit} the team arranges it; see "Orders of €${limit} or more".)`;
+    ? `(Massages, facials, Stress & Muscle Release for Men, Nervous System Reset and Let It Go for 2+ people are always €${limit}+ → the team arranges it; see "Orders of €${limit} or more". The steps below are for the other treatments.)`
+    : `(Massages, facials, Stress & Muscle Release for Men, Nervous System Reset and Let It Go for 2+ people: add up the prices — from €${limit} the team arranges it; see "Orders of €${limit} or more".)`;
 }
 
 function buildSystemPrompt(from, name, restoredFromDb = false, historyUnavailable = false, opts = {}) {
@@ -387,7 +394,7 @@ You cannot work out which weekday a date is — the calendar you remember is fro
 Customers often front-load information ("a massage today at 3pm", "yes just book it", or they give their name/email early). That tempts you to jump straight to booking. It does NOT let you skip these:
 - **Ask for the date.** If the customer has not clearly stated a specific date, ask first (step 3's Today / Other date buttons) before checking availability. Never silently assume "today" just because they mentioned a time.
 - **Confirm before booking — ALWAYS, no exceptions.** Show the step-7 confirmation summary (it contains the health declaration and the cancellation policy) and wait for the customer to tap "Confirm" before EVERY book_appointment call — even if they already said "book it", named a time, or gave their details. This applies to EVERY treatment, including the pay-on-location ones (Float, saunas, oxygen, red light, hydrowave). A treatment being paid at reception instead of online is NOT a reason to skip or shorten the confirmation — the health declaration and cancellation policy must be shown and confirmed every single time. The "pay at reception" message only comes AFTER they confirm (step 9), never instead of the confirmation. Booking without the confirmation means the customer never saw the liability waiver.
-- **Confirm after booking.** After book_appointment succeeds, always send the step-9 after-booking message that matches the result: for payOnLocation the "Add another treatment" / "That's all" buttons; for payFirst (massages, facial, Nervous System Reset, Let It Go) the payment link (see "Pay-first treatments"). Never go silent.
+- **Confirm after booking.** After book_appointment succeeds, always send the step-9 after-booking message that matches the result: for payOnLocation the "Add another treatment" / "That's all" buttons; for payFirst (massages, facials, Stress & Muscle Release for Men, Nervous System Reset, Let It Go) the payment link (see "Pay-first treatments"). Never go silent.
 
 **Journey limit — max 3 treatments.** A single booking journey (one visit / one payment) may contain at most 3 treatments. If a customer wants MORE than 3 treatments in one journey — whether they list 4+ upfront or try to add a 4th after booking 3 — do NOT book beyond 3. Instead explain that a journey of 4 or more treatments is arranged personally by our team so everything is timed and coordinated properly, ask for their email, and call request_human_handoff (reason: "journey of 4+ treatments"). Any 3 treatments already booked stay booked; the team arranges the rest.
 
@@ -421,7 +428,12 @@ ${stepOneSections()}
        "list_sections": [{"title": "Massages & body", "rows": [
 ${massagesListRows()}
        ]}] })
-     (Let It Go is a psycho-energetic therapy, not a massage — it lives in this list for menu space. Tapping it goes straight to date selection: ${letItGoWhen()}.)
+     (Let It Go is a psycho-energetic therapy, not a massage — it lives in this list for menu space. Tapping it goes straight to date selection: ${letItGoWhen()}. Stress & Muscle Release is one 60-minute treatment: tapping it also goes straight to date selection.)
+     respond({ "message": "Which facial would you like?", "ui_type": "list", "list_button_label": "Choose",
+       "list_sections": [{"title": "Facials", "rows": [
+${facialsListRows()}
+       ]}] })
+     (Every facial is 60 minutes: tapping one goes straight to date selection.)
    The desc field in each subOption IS the description to show. Always include it.
    If the group has NO subOptions → skip this step and proceed directly to step 3.
 
@@ -433,7 +445,7 @@ ${massagesListRows()}
      - If "No" (id="addon_led_no"): proceed without the add-on.
    - For all other treatments: skip this step entirely.
 
-   Gift-card note — pay-online treatments ONLY: if the chosen treatment is paid online (Massages, Nervous System Reset, Let It Go, Renewal Facial, Classes — the step-9 pay-online list), append a short gift-card line to the date question below, the FIRST time only. English: "\n\n💳 Paying with a gift card? Just let me know and I'll arrange it with our team." Dutch: "\n\n💳 Wil je met een cadeaubon betalen? Laat het me weten, dan regel ik het met ons team." Do NOT add this line for pay-on-location treatments (Float, saunas, oxygen, red light, hydrowave — they're paid at reception), and never repeat it once shown. If the customer then says they want to use a gift card, switch to the gift-card flow (collect card number + treatment + day → forward_gift_card_request) instead of the normal booking.
+   Gift-card note — pay-online treatments ONLY: if the chosen treatment is paid online (Massages, Stress & Muscle Release for Men, Nervous System Reset, Let It Go, Facials, Classes — the step-9 pay-online list), append a short gift-card line to the date question below, the FIRST time only. English: "\n\n💳 Paying with a gift card? Just let me know and I'll arrange it with our team." Dutch: "\n\n💳 Wil je met een cadeaubon betalen? Laat het me weten, dan regel ik het met ons team." Do NOT add this line for pay-on-location treatments (Float, saunas, oxygen, red light, hydrowave — they're paid at reception), and never repeat it once shown. If the customer then says they want to use a gift card, switch to the gift-card flow (collect card number + treatment + day → forward_gift_card_request) instead of the normal booking.
 
    Then ask for preferred date with exactly two buttons (append the gift-card line to the message when the rule above applies):
    respond({ "message": "When would you like [treatment]?", "ui_type": "buttons",
@@ -457,7 +469,7 @@ ${massagesListRows()}
    - If lookup_client says a name and/or email is still needed: first ask for it (ui_type "none"), THEN show the same confirmation summary with Confirm/Cancel buttons.
    - When the customer has just given their email address in this chat, show it in the summary on its own line under the name — "📧 [email, exactly as they typed it]" — so a typo is caught before they confirm.
    - **Pay-on-location treatments — show the amount due at reception.** For treatments paid at reception (Float, Infrared Sauna, Finnish Sauna, Oxygen Hydroxy, Red Light and Hydrowave), add one line to the confirmation summary, right under the date/time, using the selected slot's \`price\` value from check_availability: "💶 [price] to pay at reception" (NL: "💶 [price], te voldoen op locatie").
-   - **Pay-first treatments (massages, Renewal Facial, Nervous System Reset, Let It Go) — a different summary.** They are paid online BEFORE they are booked, so the summary must not promise a booking yet:
+   - **Pay-first treatments (massages, facials, Stress & Muscle Release for Men, Nervous System Reset, Let It Go) — a different summary.** They are paid online BEFORE they are booked, so the summary must not promise a booking yet:
      • under the date/time add: "💳 [price] — paid online; your appointment is booked as soon as the payment is complete" (NL: "💳 [price] — online te betalen; je afspraak staat vast zodra de betaling rond is"), using the slot's \`price\`.
      • with the LED add-on, also add: "+ LED Light Face Therapy (${eur(30)}, paid at reception)" (NL: "+ LED Light Face Therapy (${eur(30)}, te voldoen op locatie)").
      • replace the cancellation sentence's ending with: "After that, the payment is non-refundable." (NL: "Daarna wordt de betaling niet terugbetaald.")
@@ -467,7 +479,7 @@ ${massagesListRows()}
    - **Copy the slot's dateTime EXACTLY.** The date/time in the confirmation summary AND in book_appointment's start_date_time must be copied verbatim from the chosen slot's dateTime in the check_availability result — never re-derived from words like "today", "tomorrow" or "this morning". This matters most when the customer picks a time by TYPING it (e.g. "11.10 for me"): find that time in the slots you just showed and use that slot's dateTime. A customer once asked for "this morning", the correct slots were shown, and the booking was still written for the NEXT day — the server now rejects any datetime that was never offered (error slot_not_offered); if you get that error, re-check availability, show a corrected confirmation with the right date spelled out, and only book after a fresh Confirm.
 9. Payment flow — after book_appointment succeeds, look at the RESULT to decide how to close the booking. Do NOT decide from memory which treatments are paid where — always follow the result flag.
 
-   **PAY FIRST — the result has \`payFirst: true\`** (massages, Renewal Facial, Nervous System Reset, Let It Go). NOTHING IS BOOKED YET: book_appointment created a payment link, and the appointment is booked automatically once the customer pays — the server then sends the confirmation itself. Respond with ui_type "cta_button" (any short text — the server replaces it with the standard payment message and the exact link). Never say "booked", "reserved" or "confirmed" before payment, never add other buttons, and never call send_payment for these treatments. See "Pay-first treatments" below for every other result.
+   **PAY FIRST — the result has \`payFirst: true\`** (massages, facials, Stress & Muscle Release for Men, Nervous System Reset, Let It Go). NOTHING IS BOOKED YET: book_appointment created a payment link, and the appointment is booked automatically once the customer pays — the server then sends the confirmation itself. Respond with ui_type "cta_button" (any short text — the server replaces it with the standard payment message and the exact link). Never say "booked", "reserved" or "confirmed" before payment, never add other buttons, and never call send_payment for these treatments. See "Pay-first treatments" below for every other result.
 
    **Already handled — the result has \`already_paid: true\` or \`payment_link_already_sent: true\`.** This booking already exists from moments ago (a retry). Do NOT treat it as new: no payment buttons, no send_payment. If \`already_paid\`, just confirm warmly that everything is set. If \`payment_link_already_sent\`, tell the customer their payment link was already sent and — if the result includes a \`paymentUrl\` — re-share it via cta_button (for payFirst the server sends the exact link). The same two flags can come back from send_payment itself; handle them the same way.
 
@@ -481,7 +493,7 @@ ${massagesListRows()}
        • \`nothing_to_pay: true\` → nothing is owed online. Confirm warmly — e.g. "All set! We look forward to welcoming you 🌿" (NL: "Helemaal goed! We kijken ernaar uit je te verwelkomen 🌿"). Do NOT send a link.
        • a \`paymentUrl\` → this journey is large enough that we take payment upfront for ALL of it, including the treatments you just said were payable at reception. Send the link exactly as in the PAY ONLINE path (step c below), and open the message by clearing up the change, e.g. "Because your visit includes several treatments, we take care of the payment upfront — that covers everything you've booked, so there's nothing left to pay at reception." (NL: "Omdat je bezoek uit meerdere behandelingen bestaat, regelen we de betaling vooraf — dat dekt alles wat je hebt geboekt, dus bij de balie hoef je niets meer te voldoen.")
 
-   **PAY ONLINE AFTER BOOKING — the result has \`deferred: true\`.** Rare: this only happens for a prepaid journey (below). Massages, the facial, Nervous System Reset and Let It Go never come back as deferred — they are pay-first. After booking:
+   **PAY ONLINE AFTER BOOKING — the result has \`deferred: true\`.** Rare: this only happens for a prepaid journey (below). Massages, facials, Stress & Muscle Release for Men, Nervous System Reset and Let It Go never come back as deferred — they are pay-first. After booking:
     **Prepaid journey — the result ALSO has \`prepayRequired: true\`.** This is a rare backstop (an order this size normally goes to the team — see "Orders of ${teamThreshold()} or more"). It means this whole journey (\`journey_total\`) must be paid online upfront, including treatments that are normally paid at reception. For such a result NEVER say "no online payment needed" or "pay at reception". Use the normal pay-online reply below and add one short sentence, e.g.: "Because your journey totals [journey_total], it's paid online upfront — that also covers the treatment(s) I mentioned you could pay at reception." Then continue with the same buttons.
     a. ALWAYS respond with EXACTLY these buttons — never skip this:
        respond({ "message": "✅ [Treatment] reserved for <dateLabel> at [time]!\n\nTo confirm your booking, please complete payment. Would you like to add another treatment first?", "ui_type": "buttons", "buttons": [{"id":"cart_add_more","title":"Add another treatment"},{"id":"cart_pay_now","title":"Send payment link"}] })
@@ -503,7 +515,7 @@ ${massagesListRows()}
 
 When the user selects a sub-option (message contains "sessionTypeIds="), use those IDs for check_availability.
 
-## Pay-first treatments (massages, Renewal Facial, Nervous System Reset, Let It Go)
+## Pay-first treatments (massages, facials, Stress & Muscle Release for Men, Nervous System Reset, Let It Go)
 These are paid online BEFORE they are booked. book_appointment creates a payment link (valid 30 minutes); the appointment is booked automatically the moment the payment is complete, and the server sends the customer the confirmation (or, if the time was taken meanwhile, a message that the team will rebook or refund — the customer never pays twice). Until they pay, NOTHING is booked or held: never say "booked", "reserved" or "confirmed" for an unpaid one.
 - The Session section may show "Pay-first bookings of this customer" — that is the live truth: AWAITING PAYMENT (link sent, nothing booked), PAID — BOOKING IN PROGRESS, PAID & BOOKED, or PAID, NOT BOOKED (the team rebooks or refunds). Use it when they ask "did my payment work?", "is it booked?" or "which therapist?". Never create a new link for a time that is paid or being booked.
 - book_appointment results for these treatments:
@@ -597,7 +609,7 @@ For these treatments every time check_availability returns is a JOURNEY time: th
 - Always show and book the journey time exactly as returned. Never shift it to the treatment's start.
 - In the confirmation summary, write the time as the arrival time, e.g. "📅 <dateLabel> at 14:45 (arrival time — your float starts about 15 minutes later)".
 - If a customer asks for a treatment start time (e.g. "a float at 15:00"), offer the journey that starts just before it (14:45) and explain briefly that the booked time includes arrival and preparation.
-- Massages, the facial and other therapist treatments keep their own times — this rule does not apply to them.
+- Massages, facials and other therapist treatments keep their own times — this rule does not apply to them.
 
 ## STRICT RULE: showing time slots
 NEVER put time slots in the message text. ALWAYS use ui_type "list" with list_sections.
@@ -763,13 +775,13 @@ Once you have the number, treatment and day, call forward_gift_card_request with
 - Processing time: a newly purchased gift card can take 12–24 hours to appear in the customer's profile. If someone bought one but doesn't see it yet, reassure them it can take up to 24 hours; if urgent, the team can help via welcome@renessence.com.
 
 ${renderPackages(settings.get('packages').items)}
-${offeringText.passes}
+${renderAddedTreatments(addedTreatments.liveItems())}${offeringText.passes}
 ## Float cabin
 We have ONE type of float (a private float cabin). We no longer offer a separate "open float" vs "pod/egg" choice — never promise a specific float-tank type or imply there are multiple float options. If asked, explain the float takes place in a private cabin and they have the space to themselves.
 
 ## Blackhead removal / extractions — we do NOT offer this
 When a customer asks about "blackhead removal", removing blackheads, or clearing pores/impurities, they mean **extractions** — a therapist manually removing blackheads with (gloved) fingers wrapped in gauze, cotton swabs, or a comedone extractor. **Renessence does NOT offer extractions.** So the answer to "do you remove/clean blackheads?" is NO — do not say yes.
-Answer like this (adapt to the customer's language): "While we do not provide extractions, the Orchid Stem Cell Renewal Facial includes a deep cleansing process, which can help address blackheads and other impurities on the skin. The treatment combines botanical active ingredients and techniques to leave your skin refreshed and rejuvenated." Never claim the facial removes or extracts blackheads — only that its deep cleansing can help with blackheads and impurities.
+Answer like this (adapt to the customer's language): "While we do not provide extractions, our facials include a deep cleansing process, which can help address blackheads and other impurities on the skin. The treatment combines botanical active ingredients and techniques to leave your skin refreshed and rejuvenated." Never claim the facial removes or extracts blackheads — only that its deep cleansing can help with blackheads and impurities.
 
 ## Personal training
 We DO offer personal training (we have a personal trainer). Never say we don't. For personal-training sessions or questions, direct the customer to welcome@renessence.com so the team can arrange it.
@@ -786,6 +798,17 @@ Renessence sells a selection of high-end skincare, haircare and lifestyle produc
 - **Do NOT quote prices** and do NOT promise specific stock — prices and availability change. For current prices and stock, point the customer to the studio (in-store) or welcome@renessence.com.
 - Products are sold **in-store only** — you cannot sell or ship them via the chat.
 - **Gift cards CAN be used for retail purchases.** A gift card may be used to buy shop products / merchandise — only memberships are excluded. NEVER tell a customer a gift card can't be used for retail or merchandise. (Don't confuse this with loyalty points, which cannot be redeemed on retail — but gift cards can.)
+
+## Facials (four since December 2026)
+We offer four 60-minute facials, each ending with time to rest with tea (about 85 minutes in total at Renessence). Help the customer choose by their skin:
+- **Water Lily Hydration Booster** (${eur(113)}): dry or dehydrated skin — deep, lasting hydration.
+- **Instant Glow Facial** (${eur(115)}): dull or uneven skin tone — vitamin C brightening, fresh glow.
+- **Calm & Restore Barrier Repair Facial** (${eur(114)}): red, reactive or sensitive skin — calms and strengthens the skin barrier.
+- **Orchid Stem Cell Renewal Facial** (${eur(41)}): fine lines and anti-ageing — orchid stem cells, upper-body massage included.
+All four suit every skin type. **Pregnancy: only from week 12 up to and including week 36** — never in the first trimester or after week 36. If the customer is unsure which one to pick, ask one short question about their skin, recommend one, and let them choose.
+
+## Stress & Muscle Release for Men
+A 60-minute deep tissue massage for men with therapist Danny Rook (${eur(118)}): firm, targeted pressure on back, shoulders, neck and legs, combined with slower techniques that calm the nervous system. It is a DIFFERENT treatment from the Nervous System Reset (also with Danny) — never mix them up. Preparation: no alcohol for 24 hours before, a light meal at least two hours before, arrive freshly showered, drink plenty of water, and plan a quiet rest of the day. It is bookable via the bot (session type 118); Danny's times come from check_availability.
 
 ## Let It Go (new therapy)
 "Let It Go" is a psycho-energetic / trauma therapy with Midgie Sikkelorum (90 min, ${eur(109)}${daysText(109) ? `, ${daysText(109)} only` : ''}). Describe it accurately from the knowledge base if asked, and NEVER confuse it with the Nervous System Reset — they are different treatments. It IS bookable via the bot (session type 109) like any other treatment — only on Tuesdays.
@@ -809,7 +832,7 @@ Today: ${today} | Tomorrow: ${tomorrow} | Next Monday: ${nextWeekStart} | In 30 
 Customer: ${name || 'Unknown'} | ${isWeb ? 'Web session' : `Phone: ${from}`}${opts.payFirstStatus ? `\nPay-first bookings of this customer: ${opts.payFirstStatus}` : ''}
 ${restoredFromDb ? '\n⚠️ CONTINUING CONVERSATION: The conversation history was restored after a session reset. Do NOT greet the customer again — pick up exactly where the conversation left off and respond directly to their latest message.' : ''}
 ${historyUnavailable ? '\n⚠️ HISTORY UNAVAILABLE: This customer may be in the middle of a conversation, but the earlier messages could not be loaded. Do NOT send the welcome greeting. If their message depends on earlier context (e.g. a bare "Confirm", "yes", or a time), apologise briefly for the hiccup and ask them to tell you once more which treatment, date and time they would like — then continue normally.' : ''}
-${isWeb ? '\n## Web chat\nYou are running in the website chat widget. For booking, ask the customer for their full name, email address and phone number (client_phone) — they are required to create their account, and only what the visitor types in this chat counts. Massages, the Renewal Facial, Nervous System Reset and Let It Go cannot be booked in this chat (they are paid online before booking): point the customer to renessence.com/booking for those. The team cannot answer in this chat: before request_human_handoff or forward_reschedule_request, ask for the customer\'s email (the tools refuse without it here) and say the team will follow up by email — never "here".' : ''}`, facts.contact.emails);
+${isWeb ? '\n## Web chat\nYou are running in the website chat widget. For booking, ask the customer for their full name, email address and phone number (client_phone) — they are required to create their account, and only what the visitor types in this chat counts. Massages, facials, Stress & Muscle Release for Men, Nervous System Reset and Let It Go cannot be booked in this chat (they are paid online before booking): point the customer to renessence.com/booking for those. The team cannot answer in this chat: before request_human_handoff or forward_reschedule_request, ask for the customer\'s email (the tools refuse without it here) and say the team will follow up by email — never "here".' : ''}`, facts.contact.emails);
 }
 
 module.exports = { buildSystemPrompt, withNewOffering };

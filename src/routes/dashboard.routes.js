@@ -626,6 +626,31 @@ router.post('/campaign-images', (req, res, next) => {
   }
 });
 
+// --- Add treatment (Bot content → Treatments): see added-treatments.service.js ---
+
+router.get('/added-treatments/candidates', async (req, res) => {
+  try {
+    res.json({ success: true, ...(await require('../services/added-treatments.service').candidates({ fresh: req.query.fresh === '1' })) });
+  } catch (err) {
+    logger.error('Added treatments: Mindbody candidates failed:', err.message);
+    res.status(502).json({ error: 'Mindbody did not answer. Try again in a minute.' });
+  }
+});
+
+// Read-only: runs the bot's availability check on a draft. Books, sends and charges nothing.
+// Needs the edit password: for its few seconds the draft is registered in the bot.
+router.post('/added-treatments/check', async (req, res) => {
+  if (!checkEditPassword(req, res)) return;
+  const item = req.body?.item;
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return res.status(400).json({ error: 'Send the treatment to check.' });
+  try {
+    res.json({ success: true, result: await require('../services/added-treatments.service').check(item) });
+  } catch (err) {
+    logger.error('Added treatments: check failed:', err.message);
+    res.status(502).json({ error: 'The check could not run. Try again in a minute.' });
+  }
+});
+
 router.post('/settings/history/:id/restore', async (req, res) => {
   if (!checkEditPassword(req, res)) return;
   try {
