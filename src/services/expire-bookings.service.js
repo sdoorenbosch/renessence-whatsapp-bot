@@ -52,6 +52,14 @@ async function expireStaleBookings() {
     logger.error('Pay-first sweep error:', err.message);
   }
 
+  // Journeys: released or settled as a whole (their steps are excluded from
+  // the per-row queries below).
+  try {
+    await require('./journey.service').sweep();
+  } catch (err) {
+    logger.error('Journey sweep error:', err.message);
+  }
+
   // Bookings whose appointment already STARTED while never billed: cancelling
   // helps no one (the customer may be on the table), but silence turns them
   // into free treatments — flag each once for the team instead. The status

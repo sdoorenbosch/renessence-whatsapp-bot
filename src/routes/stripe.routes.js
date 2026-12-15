@@ -8,6 +8,7 @@ const emailService = require('../services/email.service');
 const db = require('../data/database');
 const logger = require('../utils/logger');
 const payFirst = require('../services/pay-first.service');
+const journeys = require('../services/journey.service');
 
 // POST /stripe-webhook — raw body required for signature verification
 // express.raw() middleware is applied in server.js before mounting this router
@@ -23,6 +24,16 @@ router.post('/', async (req, res) => {
     // Pay-first treatments (massages, facial, NSR, Let It Go): paid BEFORE
     // booking. Routed on the booking row, not on metadata alone; the pay-first
     // handler books in Mindbody in the background after claiming the row.
+    // Journeys first: a journey's massage row carries the journey's session id,
+    // and pay-first alone would book only the massage.
+    if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
+      const jr = await journeys.handlePaid(event.data.object);
+      if (jr.handled) return res.status(jr.httpStatus).json({ received: jr.httpStatus === 200 });
+    }
+    if (event.type === 'checkout.session.expired') {
+      const jr = await journeys.handleExpired(event.data.object);
+      if (jr.handled) return res.status(jr.httpStatus).json({ received: jr.httpStatus === 200 });
+    }
     if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
       const pf = await payFirst.handlePaid(event.data.object);
       if (pf.handled) return res.status(pf.httpStatus).json({ received: pf.httpStatus === 200 });

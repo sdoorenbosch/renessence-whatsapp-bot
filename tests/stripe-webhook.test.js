@@ -61,6 +61,13 @@ jest.mock('../src/data/database', () => ({
   logError: jest.fn(),
 }));
 
+const mockJourneyPaid = jest.fn();
+const mockJourneyExpired = jest.fn();
+jest.mock('../src/services/journey.service', () => ({
+  handlePaid: (...a) => mockJourneyPaid(...a),
+  handleExpired: (...a) => mockJourneyExpired(...a),
+}));
+
 jest.mock('../src/utils/logger', () => ({
   info:  jest.fn(),
   warn:  jest.fn(),
@@ -109,6 +116,29 @@ beforeEach(() => {
   mockCancelAppointment.mockResolvedValue(undefined);
   mockRemoveClientFromClass.mockResolvedValue(undefined);
   mockUpdateBookingEventIfStatus.mockResolvedValue(true);
+  mockJourneyPaid.mockResolvedValue({ httpStatus: 200, handled: false });
+  mockJourneyExpired.mockResolvedValue({ httpStatus: 200, handled: false });
+});
+
+describe('POST / — journeys', () => {
+  test('a journey session is settled by the journey handler, nothing else', async () => {
+    mockJourneyPaid.mockResolvedValue({ httpStatus: 200, handled: true });
+    mockConstructWebhookEvent.mockReturnValue({ type: 'checkout.session.completed', data: { object: makeSession({ id: 'cs_journey', metadata: { journey: 'true' } }) } });
+    const res = await request(buildApp()).post('/').set('stripe-signature', 'sig').set('Content-Type', 'application/json').send('{}');
+    expect(res.status).toBe(200);
+    expect(mockJourneyPaid).toHaveBeenCalledTimes(1);
+    expect(mockUpdateBookingByStripeSession).not.toHaveBeenCalled();
+    expect(mockSendText).not.toHaveBeenCalled();
+  });
+
+  test('an expired journey session is released by the journey handler', async () => {
+    mockJourneyExpired.mockResolvedValue({ httpStatus: 200, handled: true });
+    mockConstructWebhookEvent.mockReturnValue({ type: 'checkout.session.expired', data: { object: makeSession({ id: 'cs_journey', metadata: { journey: 'true' } }) } });
+    const res = await request(buildApp()).post('/').set('stripe-signature', 'sig').set('Content-Type', 'application/json').send('{}');
+    expect(res.status).toBe(200);
+    expect(mockJourneyExpired).toHaveBeenCalledTimes(1);
+    expect(mockCancelAppointment).not.toHaveBeenCalled();
+  });
 });
 
 // ── Guards against acting on money state that lies ────────────────────────────

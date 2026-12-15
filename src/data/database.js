@@ -56,6 +56,26 @@ async function initialize() {
         mindbody_appointment_id INTEGER
       );
 
+      -- Journeys: one order of 2–3 treatments, one payment. This row is the
+      -- truth for the whole journey; its steps are booking_events rows that
+      -- point back via journey_booking_id.
+      CREATE TABLE IF NOT EXISTS journey_bookings (
+        id SERIAL PRIMARY KEY,
+        phone VARCHAR(64) NOT NULL,
+        customer_name VARCHAR(100),
+        journey_id VARCHAR(40) NOT NULL,
+        variant VARCHAR(10) NOT NULL,
+        price_cents INTEGER NOT NULL,
+        status VARCHAR(20) DEFAULT 'booking_rooms',
+        stripe_session_id VARCHAR(255),
+        steps JSONB,
+        lang VARCHAR(5),
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        paid_at TIMESTAMPTZ,
+        cancelled_at TIMESTAMPTZ,
+        cancel_reason VARCHAR(50)
+      );
+
       CREATE TABLE IF NOT EXISTS escalations (
         id SERIAL PRIMARY KEY,
         phone VARCHAR(20) NOT NULL,
@@ -295,6 +315,7 @@ async function initialize() {
       ALTER TABLE queued_team_messages ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
       ALTER TABLE conversation_status ADD COLUMN IF NOT EXISTS reopen_sent_at TIMESTAMPTZ;
       ALTER TABLE booking_events ADD COLUMN IF NOT EXISTS pay_first JSONB;
+      ALTER TABLE booking_events ADD COLUMN IF NOT EXISTS journey_booking_id INTEGER;
       ALTER TABLE conversation_messages ADD COLUMN IF NOT EXISTS campaign_id VARCHAR(64);
     `);
     logger.info('Database migrations applied');
@@ -680,11 +701,11 @@ async function getGuestLanguage(phone) {
 // transient fault produced a permanently untracked live appointment (round-5
 // verify finding). One atomic write, or no row at all (and the caller's
 // no-audit-row rollback handles "no row").
-async function logBookingEvent({ phone, customerName, sessionTypeId, serviceName, status, amountCents, appointmentDate, mindbodyAppointmentId }) {
+async function logBookingEvent({ phone, customerName, sessionTypeId, serviceName, status, amountCents, appointmentDate, mindbodyAppointmentId, journeyBookingId }) {
   try {
     const result = await pool.query(
-      `INSERT INTO booking_events (phone, customer_name, session_type_id, service_name, status, amount_cents, appointment_date, mindbody_appointment_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [phone, customerName, sessionTypeId, serviceName, status || 'started', amountCents, appointmentDate || null, mindbodyAppointmentId || null]
+      `INSERT INTO booking_events (phone, customer_name, session_type_id, service_name, status, amount_cents, appointment_date, mindbody_appointment_id, journey_booking_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [phone, customerName, sessionTypeId, serviceName, status || 'started', amountCents, appointmentDate || null, mindbodyAppointmentId || null, journeyBookingId || null]
     );
     return result.rows[0].id;
   } catch (err) {
@@ -831,12 +852,12 @@ async function updateBookingEvent(id, updates) {
 // appointment id) or 'paid_unbooked' (the team rebooks or refunds).
 
 /** New awaiting-payment row. Returns its id, or null when it could not be written. */
-async function insertPayFirstRow({ phone, customerName, sessionTypeId, serviceName, staffName, amountCents, appointmentDate, payFirst }) {
+async function insertPayFirstRow({ phone, customerName, sessionTypeId, serviceName, staffName, amountCents, appointmentDate, payFirst, journeyBookingId }) {
   try {
     const r = await pool.query(
-      `INSERT INTO booking_events (phone, customer_name, session_type_id, service_name, staff_name, status, amount_cents, appointment_date, pay_first)
-       VALUES ($1, $2, $3, $4, $5, 'awaiting_payment', $6, $7, $8::jsonb) RETURNING id`,
-      [phone, customerName || null, sessionTypeId, serviceName || null, staffName || null, amountCents, appointmentDate || null, JSON.stringify(payFirst || {})]
+      `INSERT INTO booking_events (phone, customer_name, session_type_id, service_name, staff_name, status, amount_cents, appointment_date, pay_first, journey_booking_id)
+       VALUES ($1, $2, $3, $4, $5, 'awaiting_payment', $6, $7, $8::jsonb, $9) RETURNING id`,
+      [phone, customerName || null, sessionTypeId, serviceName || null, staffName || null, amountCents, appointmentDate || null, JSON.stringify(payFirst || {}), journeyBookingId || null]
     );
     return r.rows[0]?.id || null;
   } catch (err) {
@@ -1017,6 +1038,7 @@ async function getStaleUnpaidBookings(minutes) {
       `SELECT * FROM booking_events
        WHERE status IN ('pending', 'confirmed', 'payment_sent')
          AND mindbody_appointment_id IS NOT NULL
+         AND journey_booking_id IS NULL
          AND created_at < NOW() - ($1 || ' minutes')::interval
          AND created_at > NOW() - INTERVAL '24 hours'
          AND (appointment_date IS NULL OR appointment_date > NOW())
@@ -1046,6 +1068,7 @@ async function getUnpaidStartedBookings(minutes) {
        WHERE status = 'pending'
          AND stripe_session_id IS NULL
          AND mindbody_appointment_id IS NOT NULL
+         AND journey_booking_id IS NULL
          AND created_at < NOW() - ($1 || ' minutes')::interval
          AND created_at > NOW() - INTERVAL '24 hours'
          AND appointment_date IS NOT NULL AND appointment_date <= NOW()
@@ -1373,6 +1396,7 @@ async function getOpenJourneyForDay(phone, dayIso) {
        FROM booking_events
        WHERE phone = $1
          AND status IN ('pending', 'payment_sent', 'pay_on_location', 'awaiting_payment', 'booking')
+         AND journey_booking_id IS NULL
          AND (appointment_date AT TIME ZONE 'Europe/Amsterdam')::date = $2::date`,
       [phone, String(dayIso).slice(0, 10)]
     );
@@ -1879,7 +1903,138 @@ async function query(text, params) {
   return pool.query(text, params);
 }
 
+// ── Journeys ────────────────────────────────────────────────────────────────
+// The journey row decides; its booking_events steps follow. Every status move
+// is a compare-and-swap so the webhook, the sweep and a cancel can race safely.
+
+async function insertJourneyBooking({ phone, customerName, journeyId, variant, priceCents, steps, lang }) {
+  try {
+    const r = await pool.query(
+      `INSERT INTO journey_bookings (phone, customer_name, journey_id, variant, price_cents, steps, lang)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7) RETURNING id`,
+      [phone, customerName || null, journeyId, variant, priceCents, JSON.stringify(steps || []), lang || 'en']
+    );
+    return r.rows[0]?.id || null;
+  } catch (err) {
+    logger.error('DB insertJourneyBooking error:', err.message);
+    return null;
+  }
+}
+
+async function getJourneyBooking(id) {
+  if (!id) return null;
+  try {
+    const r = await pool.query('SELECT * FROM journey_bookings WHERE id = $1', [id]);
+    return r.rows[0] || null;
+  } catch (err) {
+    logger.error('DB getJourneyBooking error:', err.message);
+    return null;
+  }
+}
+
+async function getJourneyBySession(sessionId) {
+  if (!sessionId) return null;
+  try {
+    const r = await pool.query('SELECT * FROM journey_bookings WHERE stripe_session_id = $1 ORDER BY id DESC LIMIT 1', [sessionId]);
+    return r.rows[0] || null;
+  } catch (err) {
+    logger.error('DB getJourneyBySession error:', err.message);
+    return null;
+  }
+}
+
+/** Compare-and-swap. true when this call moved the row, false when not, null on DB error. */
+// Column names are never taken from input: only these may be set.
+const JOURNEY_COLUMNS = new Set(['status', 'stripe_session_id', 'paid_at', 'cancelled_at', 'cancel_reason']);
+
+async function updateJourneyIfStatus(id, fromStatuses, updates) {
+  if (!id) return null;
+  const fields = [];
+  const values = [];
+  let idx = 1;
+  for (const [key, val] of Object.entries(updates)) {
+    if (!JOURNEY_COLUMNS.has(key.replace(/([A-Z])/g, '_$1').toLowerCase())) {
+      logger.error(`DB updateJourneyIfStatus: refused unknown column "${key}"`);
+      return null;
+    }
+    fields.push(`${key.replace(/([A-Z])/g, '_$1').toLowerCase()} = $${idx++}`);
+    values.push(val);
+  }
+  if (!fields.length) return null;
+  values.push(id, fromStatuses);
+  try {
+    const r = await pool.query(
+      `UPDATE journey_bookings SET ${fields.join(', ')} WHERE id = $${idx} AND status = ANY($${idx + 1}) RETURNING id`,
+      values
+    );
+    return r.rowCount > 0;
+  } catch (err) {
+    logger.error('DB updateJourneyIfStatus error:', err.message);
+    return null;
+  }
+}
+
+async function getJourneyStepRows(journeyId) {
+  try {
+    const r = await pool.query('SELECT * FROM booking_events WHERE journey_booking_id = $1 ORDER BY appointment_date ASC, id ASC', [journeyId]);
+    return r.rows || [];
+  } catch (err) {
+    logger.error('DB getJourneyStepRows error:', err.message);
+    return [];
+  }
+}
+
+async function getJourneyByAppointmentId(aptId) {
+  if (!aptId) return null;
+  try {
+    const r = await pool.query(
+      `SELECT j.* FROM journey_bookings j JOIN booking_events b ON b.journey_booking_id = j.id
+        WHERE b.mindbody_appointment_id = $1 ORDER BY j.id DESC LIMIT 1`,
+      [parseInt(aptId, 10)]
+    );
+    return r.rows[0] || null;
+  } catch (err) {
+    logger.error('DB getJourneyByAppointmentId error:', err.message);
+    return null;
+  }
+}
+
+/** This guest's journeys that are not settled yet (holding times, unpaid). [] on error. */
+async function getOpenJourneysForPhone(phone) {
+  try {
+    const r = await pool.query(
+      `SELECT * FROM journey_bookings WHERE phone = $1 AND status IN ('booking_rooms', 'awaiting_payment', 'paying')
+        AND created_at > NOW() - INTERVAL '24 hours'`,
+      [phone]
+    );
+    return r.rows || [];
+  } catch (err) {
+    logger.error('DB getOpenJourneysForPhone error:', err.message);
+    return null;
+  }
+}
+
+/** Unpaid (or stuck mid-payment) journeys older than `minutes`, younger than a day. */
+async function getStaleJourneys(minutes) {
+  try {
+    const r = await pool.query(
+      `SELECT * FROM journey_bookings
+        WHERE status IN ('awaiting_payment', 'booking_rooms', 'paying')
+          AND created_at < NOW() - ($1 || ' minutes')::interval
+          AND created_at > NOW() - INTERVAL '24 hours'
+        ORDER BY created_at ASC LIMIT 50`,
+      [String(minutes)]
+    );
+    return r.rows || [];
+  } catch (err) {
+    logger.error('DB getStaleJourneys error:', err.message);
+    return [];
+  }
+}
+
 module.exports = {
+  insertJourneyBooking, getJourneyBooking, getJourneyBySession, updateJourneyIfStatus,
+  getJourneyStepRows, getJourneyByAppointmentId, getStaleJourneys, getOpenJourneysForPhone,
   insertPayFirstRow, mergePayFirst, getPayFirstRowsForPhone, getActivePayFirstHolds, getPayFirstRowBySession,
   claimPayFirst, getPayFirstRowsForSweep, getBookingEventByPaymentIntent,
   flagQueueFailure, clearQueueFailure, QUEUE_FAIL_REASON,

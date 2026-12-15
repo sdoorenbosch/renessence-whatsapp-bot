@@ -15,6 +15,8 @@ const payFirst = require('../services/pay-first.service');
 const paymentService = require('../services/payment.service');
 const {
   toolCheckAvailability,
+  toolFindJourneyTimes,
+  toolBookJourney,
   toolLookupClient,
   toolBookAppointment,
   toolSendPayment,
@@ -70,8 +72,10 @@ async function deliverPendingPayFirstLink(from) {
   const pending = conversationService.get(from)?.payFirstLinkPending;
   if (!pending || String(from).startsWith('web_')) return false;
   conversationService.update(from, { payFirstLinkPending: null });
-  let row = await db.getBookingEventById(pending.rowId).catch(() => null);
-  if (!row) row = await db.getBookingEventById(pending.rowId).catch(() => null);
+  // A journey link is open while its journey row is (it may have no pay-first row).
+  const read = (id) => (pending.journeyId ? db.getJourneyBooking(pending.journeyId) : db.getBookingEventById(id));
+  let row = await read(pending.rowId).catch(() => null);
+  if (!row) row = await read(pending.rowId).catch(() => null);
   // Rows are never deleted: unreadable = DB hiccup → still send. Only a row
   // that was read and is no longer open is withheld.
   if (row && row.status !== 'awaiting_payment') return false;
@@ -105,8 +109,10 @@ async function run(from, name, userMessage, opts = {}) {
       if (saved) {
         const nowIso = new Date(Date.now() - 60 * 60 * 1000).toISOString().slice(0, 16);
         const liveOffers = (saved.offeredSlots || []).filter(s => String(s.dateTime).slice(0, 16) >= nowIso);
+        const liveJourneys = (saved.offeredJourneys || []).filter(o => String(o.steps?.[0]?.dateTime || '').slice(0, 16) >= nowIso);
         conversationService.set(from, {
           ...(liveOffers.length ? { offeredSlots: liveOffers } : {}),
+          ...(liveJourneys.length ? { offeredJourneys: liveJourneys } : {}),
           ...(saved.lang ? { lang: saved.lang } : {}),
         });
       }
@@ -350,7 +356,7 @@ async function run(from, name, userMessage, opts = {}) {
       // get_appointments is not read-only any more: it can flag the chat,
       // alert the team and keep the guest's list for the reply (Tara, 19 Nov
       // 2026). Two lookups in parallel would race the "already notified" check.
-      const READ_ONLY = new Set(['check_availability', 'lookup_client', 'check_class_schedule', 'check_gift_card']);
+      const READ_ONLY = new Set(['check_availability', 'find_journey_times', 'lookup_client', 'check_class_schedule', 'check_gift_card']);
 
       const runOne = async (tc) => {
         let args;
@@ -365,6 +371,8 @@ async function run(from, name, userMessage, opts = {}) {
         try {
           switch (tc.function.name) {
             case 'check_availability':   result = await toolCheckAvailability(from, args); break;
+            case 'find_journey_times':   result = await toolFindJourneyTimes(from, args); break;
+            case 'book_journey':         result = await toolBookJourney(from, args); break;
             case 'lookup_client':        result = await toolLookupClient(from); break;
             case 'book_appointment':     result = await toolBookAppointment(from, args); break;
             case 'get_appointments':     result = await toolGetAppointments(from, args); break;
@@ -416,6 +424,7 @@ async function run(from, name, userMessage, opts = {}) {
         'forward_gift_card_request',
         'forward_reschedule_request',
         'send_payment',
+        'book_journey',
       ]);
       const seenBookings = new Set();
       const seenOnce = new Set();
