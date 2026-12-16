@@ -1,5 +1,7 @@
 # Veiligheid
-Laatste check: 2026-12-15, merge van main (commit e9e9fa9) in branch journeys, scope diff. Journeys gecheckt 2026-12-03 (teambesluiten 3 dec) op basis van de repo-check van 2026-11-25 (commit 428dc50).
+Laatste check: 2026-12-16, branch dashboard-journey-label (combinatie zichtbaar in Bookings), scope diff
+
+Diff-check 2026-12-16: `GET /api/dashboard/bookings` (achter de bestaande Bearer-check) geeft per regel de naam en totaalprijs van de combinatie mee (LEFT JOIN op journey_bookings) en kent `kind=journey|single`. De SQL wordt alleen uit vaste stukken opgebouwd; alle waarden gaan als $n-parameter mee en `kind` is een whitelist (scanner-hit D1 op regel 129 is daarom geen lek; `tests/dashboard-journey-bookings.test.js` pint dit). Geen nieuwe data voor gasten zichtbaar.
 
 Diff-check 2026-12-12: nieuwe settings-sectie `added_treatments` en twee routes onder `/api/dashboard` (achter de bestaande Bearer-check): `GET /added-treatments/candidates` (alleen-lezen uit Mindbody) en `POST /added-treatments/check` (vraagt ook het edit-wachtwoord, constant-time vergeleken; boekt, stuurt en rekent niets). Alles wat het team invult gaat door de server-validator (prijs €1 tot €1000 in hele euro, WhatsApp-limieten, geen bestaande treatment overschrijven, eerst-betalen vereist een kamer). Een concept is voor gasten niet te checken of te boeken (ook niet tijdens de check). Bedragen komen nog steeds uit PRICE_MAP. Scanner: alleen de bekende uitzonderingen.
 

@@ -15,6 +15,7 @@ const offering = require('../config/offering');
 const { TREATMENTS, DAY_NAMES } = require('../config/treatments');
 const { formatDateISO } = require('../utils/date');
 const crypto = require('crypto');
+const { journeyName } = require('../services/journey.service');
 
 router.use(dashboardAuth);
 
@@ -95,51 +96,43 @@ router.get('/stats', async (req, res) => {
 });
 
 // --- Bookings list ---
+// A journey (combination) is booked as one booking_events row per step, each
+// with its share of the price. The team couldn't tell those rows from single
+// treatments (Femke, 16 Dec 2026), so every row carries its journey's name and
+// total, and `kind=journey|single` filters on it.
 router.get('/bookings', async (req, res) => {
   try {
-    const { from, to, status, search, limit = 50, offset = 0 } = req.query;
-    let query = `SELECT * FROM booking_events WHERE 1=1`;
+    const { from, to, status, search, kind, limit = 50, offset = 0 } = req.query;
+    const where = [];
     const params = [];
-    let idx = 1;
+    // `?` marks where the value goes; a value used more than once reuses one $n.
+    const add = (sql, value) => {
+      params.push(value);
+      where.push(sql.split('?').join(`$${params.length}`));
+    };
+    if (from) add('b.created_at >= ?', from);
+    if (to) add('b.created_at <= ?', to);
+    if (status) add('b.status = ?', status);
+    // Search across customer name, treatment and phone
+    if (search) add('(b.customer_name ILIKE ? OR b.service_name ILIKE ? OR b.phone ILIKE ?)', `%${search}%`);
+    if (kind === 'journey') where.push('b.journey_booking_id IS NOT NULL');
+    if (kind === 'single') where.push('b.journey_booking_id IS NULL');
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
-    if (from) {
-      query += ` AND created_at >= $${idx}`;
-      params.push(from);
-      idx++;
-    }
-    if (to) {
-      query += ` AND created_at <= $${idx}`;
-      params.push(to);
-      idx++;
-    }
-    if (status) {
-      query += ` AND status = $${idx}`;
-      params.push(status);
-      idx++;
-    }
-    if (search) {
-      // Search across customer name, treatment and phone
-      query += ` AND (customer_name ILIKE $${idx} OR service_name ILIKE $${idx} OR phone ILIKE $${idx})`;
-      params.push(`%${search}%`);
-      idx++;
-    }
-
-    query += ` ORDER BY created_at DESC LIMIT $${idx} OFFSET $${idx + 1}`;
-    params.push(parseInt(limit), parseInt(offset));
-
-    const result = await db.query(query, params);
-
-    let countQuery = `SELECT COUNT(*) as total FROM booking_events WHERE 1=1`;
-    const countParams = [];
-    let countIdx = 1;
-    if (from)   { countQuery += ` AND created_at >= $${countIdx++}`; countParams.push(from); }
-    if (to)     { countQuery += ` AND created_at <= $${countIdx++}`; countParams.push(to); }
-    if (status) { countQuery += ` AND status = $${countIdx++}`;      countParams.push(status); }
-    if (search) { countQuery += ` AND (customer_name ILIKE $${countIdx} OR service_name ILIKE $${countIdx} OR phone ILIKE $${countIdx})`; countParams.push(`%${search}%`); countIdx++; }
-    const countResult = await db.query(countQuery, countParams);
+    const result = await db.query(
+      `SELECT b.*, j.journey_id, j.variant AS journey_variant, j.price_cents AS journey_price_cents
+         FROM booking_events b LEFT JOIN journey_bookings j ON j.id = b.journey_booking_id
+         ${whereSql}
+         ORDER BY b.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, parseInt(limit), parseInt(offset)]
+    );
+    const countResult = await db.query(`SELECT COUNT(*) as total FROM booking_events b ${whereSql}`, params);
 
     res.json({
-      bookings: result.rows,
+      bookings: result.rows.map(r => ({
+        ...r,
+        journey_name: r.journey_booking_id && r.journey_id ? journeyName(r) : null,
+      })),
       total: parseInt(countResult.rows[0].total),
     });
   } catch (err) {
