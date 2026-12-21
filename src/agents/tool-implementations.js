@@ -668,7 +668,7 @@ function customerNamedDay(from) {
     .some(m => DAY_WORDS.test(m.content.replace(/\[[^\]]*\]/g, '')));
 }
 
-async function toolFindJourneyTimes(from, { journey_id, variant, date, oxygen, therapist_id }) {
+async function toolFindJourneyTimes(from, { journey_id, variant, date, oxygen, therapist_id, massage_time }) {
   const journey = journeysCfg.getJourney(journey_id, variant, { oxygen });
   if (!journey) {
     return { error: 'journey_not_available', message: 'This journey is not offered (yet). Do not invent a price or times; tell the customer kindly and offer the separate treatments or a handoff to the team.' };
@@ -702,7 +702,14 @@ async function toolFindJourneyTimes(from, { journey_id, variant, date, oxygen, t
   if (avail.repeated_failure) return avail;
   // A therapist only when the guest asked for one (team): their massage times only.
   const wanted = Number(therapist_id) || null;
-  const slots = (avail.slots || []).filter(s => !wanted || !payFirstCfg.isPayFirst(s.sessionTypeId) || Number(s.staffId) === wanted);
+  let slots = (avail.slots || []).filter(s => !wanted || !payFirstCfg.isPayFirst(s.sessionTypeId) || Number(s.staffId) === wanted);
+  // Sauna + Massage tip: the guest already picked a massage time, so keep it and
+  // only look for a sauna that fits before it — on that day only.
+  const keepTime = /^\d{2}:\d{2}$/.test(String(massage_time || '')) ? String(massage_time) : null;
+  if (keepTime) {
+    slots = slots.filter(s => !payFirstCfg.isPayFirst(s.sessionTypeId)
+      || (String(s.dateTime).startsWith(day) && String(s.dateTime).slice(11, 16) === keepTime));
+  }
 
   let foundDay = null;
   let itineraries = [];
@@ -725,7 +732,13 @@ async function toolFindJourneyTimes(from, { journey_id, variant, date, oxygen, t
     }));
   }
 
-  const base = { journey: journey.id, variant: journey.variant, name: journey.name, description: journey.description, price: eurLabel(journey.priceCents), regular_price: eurLabel(journey.regularCents), discount: '10% off the regular prices', date: day };
+  const base = {
+    journey: journey.id, variant: journey.variant, name: journey.name, description: journey.description, price: eurLabel(journey.priceCents), regular_price: eurLabel(journey.regularCents),
+    discount: journey.discount ? `${Math.round(journey.discount * 100)}% off the regular prices` : 'none — the regular prices added up', date: day,
+  };
+  if (keepTime && (!foundDay || foundDay !== day)) {
+    return { ...base, no_sauna_before_massage: true, itineraries: [], message: `No ${journey.steps[0].label} fits before the massage at ${keepTime} on ${day}. Tell the customer kindly, then offer two buttons: keep just the massage (show its confirmation summary again) or see other times for the sauna + massage that day (call find_journey_times again WITHOUT massage_time). Never put the sauna after the massage.` };
+  }
   if (!foundDay) {
     return { ...base, no_availability: true, itineraries: [], message: `No complete ${journey.name} schedule on ${day} or the ${JOURNEY_LOOKAHEAD_DAYS} days after. Tell the customer honestly and suggest another date; never build a schedule from separate times.` };
   }
@@ -781,7 +794,7 @@ const JOURNEY_SLOT_UNAVAILABLE = {
  * price. Any step that fails undoes the others: before payment a journey is
  * all or nothing.
  */
-async function toolBookJourney(from, { itinerary_id, client_name, client_email, client_phone }) {
+async function toolBookJourney(from, { itinerary_id, client_name, client_email, client_phone, addon_led }) {
   const conv = conversationService.get(from) || {};
   const offered = [...(conv.offeredJourneys || [])].reverse().find(o => o.id === itinerary_id);
   const notOffered = {
@@ -882,7 +895,9 @@ async function toolBookJourney(from, { itinerary_id, client_name, client_email, 
       appointmentDate: step.dateTime, journeyBookingId: journeyRowId,
       payFirst: {
         clientId: client.Id, sessionTypeId: step.sessionTypeId, startDateTime: step.dateTime, staffId, staffName: null,
-        staffRequested: !!step.staffRequested, roomId: pick.roomId || null, notes: note.replace('UNPAID', 'PAID online'), forNote: null,
+        staffRequested: !!step.staffRequested, roomId: pick.roomId || null, forNote: null,
+        // The LED add-on stays on the massage, as in a single booking (paid at reception).
+        notes: note.replace('UNPAID', 'PAID online') + (addon_led === true ? '\nAdd-on requested: LED Light Face Therapy (+€30, pay at reception)' : ''),
         lang, customerEmail, customerName, serviceName, amountCents: share, attempts: 0, journeyBookingId: journeyRowId,
       },
     });

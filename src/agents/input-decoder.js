@@ -44,6 +44,9 @@ function decodeInput(buttonReply, listReply) {
     return `${title} [journey_id=${rest.slice(0, cut)} variant=${rest.slice(cut + 1)}; next: lying/seated if it starts with Oxygen, then ASK THE DAY (Today / Other date buttons) — do not call find_journey_times before the customer named a day]`;
   }
   if (id.startsWith('jrn_')) return `${title} [itinerary_id=${id}]`;
+  // Sauna-before-massage tip at the massage confirmation (marketing, Dec 2026).
+  if (id === 'addon_sauna') return `${title || 'Add sauna first'} [sauna before the massage: ask Infrared or Finnish — see "Sauna before a massage"]`;
+  if (id === 'sauna_ir' || id === 'sauna_fin') return `${title} [sauna before the massage: variant prefix "${id === 'sauna_ir' ? 'ir' : 'fin'}" — call find_journey_times for saunamassage with the chosen massage's day and massage_time]`;
 
   // Service / sub-option selection (svc_finn, svc_87, svc_ir, svc_oxy30, etc.)
   if (id.startsWith('svc_')) {
