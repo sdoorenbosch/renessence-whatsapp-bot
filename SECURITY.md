@@ -1,5 +1,7 @@
 # Veiligheid
-Laatste check: 2026-12-16, branch dashboard-journey-label (combinatie zichtbaar in Bookings), scope diff
+Laatste check: 2026-12-21, branch massage-sauna-tip (sauna-tip bij massage), scope diff
+
+Diff-check 2026-12-21: sauna-tip bij een massage, geboekt als verborgen combinatie `saunamassage` (sauna altijd eerst, normale prijs). Nieuwe LLM-tool-argumenten zijn server-side begrensd (D2/D9): `variant` werkt alleen als hij in de vaste config staat (anders `journey_not_available`), `massage_time` moet exact HH:MM zijn en filtert alleen tijden die Mindbody zelf teruggaf, `addon_led` telt alleen bij `=== true` en voegt een vaste notitietekst toe. Boeken blijft achter de bestaande Confirm-tik en alleen een eerder aangeboden schema; het bedrag komt uit PRICE_MAP, nooit van het model. Geen nieuwe routes, tabellen of geheimen. Scanner: alleen de bekende uitzonderingen. Regressietest: `tests/sauna-before-massage.test.js`.
 
 Diff-check 2026-12-16: `GET /api/dashboard/bookings` (achter de bestaande Bearer-check) geeft per regel de naam en totaalprijs van de combinatie mee (LEFT JOIN op journey_bookings) en kent `kind=journey|single`. De SQL wordt alleen uit vaste stukken opgebouwd; alle waarden gaan als $n-parameter mee en `kind` is een whitelist (scanner-hit D1 op regel 129 is daarom geen lek; `tests/dashboard-journey-bookings.test.js` pint dit). Geen nieuwe data voor gasten zichtbaar.
 
