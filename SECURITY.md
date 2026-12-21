@@ -1,5 +1,7 @@
 # Veiligheid
-Laatste check: 2026-12-21, branch massage-sauna-tip (sauna-tip bij massage), scope diff
+Laatste check: 2026-12-21, branch team-waiting-message (nieuwe overname-tekst), scope diff
+
+Diff-check 2026-12-21 (overname-tekst): de vaste tekst die de pauzeknop naar de gast stuurt is vervangen (Fabiana). Alleen een constante string, geen input van gasten of het model, geen nieuwe routes of data. De herkenning van de oude tekst blijft, zodat oude chats goed gelezen worden. Scanner: alleen de bekende uitzonderingen. Regressietest: `tests/fabiana-takeover-notice.test.js`.
 
 Diff-check 2026-12-21: sauna-tip bij een massage, geboekt als verborgen combinatie `saunamassage` (sauna altijd eerst, normale prijs). Nieuwe LLM-tool-argumenten zijn server-side begrensd (D2/D9): `variant` werkt alleen als hij in de vaste config staat (anders `journey_not_available`), `massage_time` moet exact HH:MM zijn en filtert alleen tijden die Mindbody zelf teruggaf, `addon_led` telt alleen bij `=== true` en voegt een vaste notitietekst toe. Boeken blijft achter de bestaande Confirm-tik en alleen een eerder aangeboden schema; het bedrag komt uit PRICE_MAP, nooit van het model. Geen nieuwe routes, tabellen of geheimen. Scanner: alleen de bekende uitzonderingen. Regressietest: `tests/sauna-before-massage.test.js`.
 

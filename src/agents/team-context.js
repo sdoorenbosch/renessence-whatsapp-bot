@@ -22,9 +22,17 @@ const TEAM_ROLES = new Set(['team', 'agent']);
 // The dashboard's own notes ("📨 Re-open request sent …") are not messages
 // anybody wrote to the guest.
 const isDashboardNote = (content) => String(content || '').startsWith('📨 ');
-// The notice the pause button sends (dashboard.routes.js). It ends with "How
-// can we help you?" — never a colleague's question waiting for an answer.
-const TAKEOVER_NOTICE = /^(?:Thank you for your patience! You're now speaking with a real person|Bedankt voor je geduld! Je spreekt nu met een echt persoon)/;
+// The notice the pause button sends (dashboard.routes.js). Fabiana, Dec 2026:
+// the old "You're now speaking with a real person … How can we help you?" made
+// guests think we hadn't read their messages, so they explained everything
+// again. The new one says we are already on their request.
+const TAKEOVER_TEXT = {
+  en: 'Thank you for your patience! We are reviewing your request and will be with you in just a moment. 🌿',
+  nl: 'Bedankt voor je geduld! We bekijken je verzoek en zijn zo bij je. 🌿',
+};
+// Old and new wording: chats logged before the change still hold the old one.
+// Never a colleague's question waiting for an answer.
+const TAKEOVER_NOTICE = /^(?:Thank you for your patience! (?:You're now speaking with a real person|We are reviewing your request)|Bedankt voor je geduld! (?:Je spreekt nu met een echt persoon|We bekijken je verzoek))/;
 const isTakeoverNotice = (content) => TAKEOVER_NOTICE.test(String(content || ''));
 
 const OPEN_QUESTION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -135,6 +143,7 @@ module.exports = {
   AI_AGAIN,
   stamp,
   toHistory,
+  TAKEOVER_TEXT,
   stripColleagueLabel,
   colleagueThread,
   replyPrefix,

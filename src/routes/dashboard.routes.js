@@ -984,9 +984,8 @@ router.post('/conversations/:phone/pause', async (req, res) => {
     if (!wasPaused && !String(phone).startsWith('web_')) {
       const conversationService = require('../services/conversation.service');
       const lang = conversationService.get(phone)?.lang || 'en';
-      const msg = lang === 'nl'
-        ? 'Bedankt voor je geduld! Je spreekt nu met een echt persoon uit het Renessence-team 🌿 Waarmee kunnen we je helpen?'
-        : 'Thank you for your patience! You\'re now speaking with a real person from the Renessence team 🌿 How can we help you?';
+      const { TAKEOVER_TEXT } = require('../agents/team-context');
+      const msg = TAKEOVER_TEXT[lang] || TAKEOVER_TEXT.en;
       whatsappService.sendText(phone, msg)
         .then(() => db.logMessage(phone, 'team', msg))
         .catch(err => logger.warn('Pause handoff message failed:', err.message));
