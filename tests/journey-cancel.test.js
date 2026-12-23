@@ -216,3 +216,41 @@ test('a journey already with the team is not cancelled by the bot', async () => 
   expect(r.error).toBe('journey_with_team');
   expect(mindbody.cancelAppointment).not.toHaveBeenCalled();
 });
+
+// Security review of PR #15 (23 Dec 2026): once a journey is a Mindbody sale, a
+// cancelled step can come back as an unused session, on top of the credit.
+describe('a paid journey that is also a Mindbody sale', () => {
+  test('sale recorded → the credit email and the team reason say to remove the returned session first', async () => {
+    const jid = await bookAndPay();
+    db.__journeys.get(jid).mindbody_sale = '900';
+    const r = await cancel([7001]);
+    expect(r.cancelled).toEqual([7001]);
+    expect(email.sendCreditRequestEmail).toHaveBeenCalledWith(expect.objectContaining({ saleNote: expect.stringMatching(/sale 900.*unused session/) }));
+    expect(db.markConversationEscalated).toHaveBeenCalledWith(PHONE, expect.stringMatching(/sale 900/));
+  });
+
+  test('sale outcome unknown → the team is warned too', async () => {
+    const jid = await bookAndPay();
+    db.__journeys.get(jid).mindbody_sale = 'unknown';
+    await cancel([7001]);
+    expect(email.sendCreditRequestEmail).toHaveBeenCalledWith(expect.objectContaining({ saleNote: expect.stringMatching(/possibly in Mindbody/) }));
+  });
+
+  test('sale being recorded right now → nothing is cancelled; after a restart it no longer blocks', async () => {
+    const jid = await bookAndPay();
+    Object.assign(db.__journeys.get(jid), { mindbody_sale: 'recording', paid_at: new Date().toISOString() });
+    expect((await cancel([7001])).error).toBe('journey_payment_processing');
+    expect(mindbody.cancelAppointment).not.toHaveBeenCalled();
+    db.__journeys.get(jid).paid_at = new Date(Date.now() - 6 * 60000).toISOString();
+    expect((await cancel([7001])).cancelled).toEqual([7001]);
+  });
+
+  test('no sale yet → the cancel claims it, so none can start afterwards', async () => {
+    const jid = await bookAndPay();
+    await cancel([7001]);
+    expect(db.__journeys.get(jid).mindbody_sale).toBe('manual');
+    expect(email.sendCreditRequestEmail.mock.calls[0][0].saleNote).toBeUndefined();
+    process.env.MINDBODY_ONLINE_PAYMENT_METHOD_ID = '17';
+    try { expect(await journeys.recordMindbodySale(jid)).toBe('skipped'); } finally { delete process.env.MINDBODY_ONLINE_PAYMENT_METHOD_ID; }
+  });
+});

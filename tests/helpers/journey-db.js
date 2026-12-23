@@ -57,10 +57,10 @@ const db = {
     return id;
   }),
   getJourneyBooking: jest.fn(async (id) => copy(journeys.get(Number(id)))),
-  claimJourneySale: jest.fn(async (id) => {
+  claimJourneySale: jest.fn(async (id, value = 'recording') => {
     const j = journeys.get(Number(id));
     if (!j || j.mindbody_sale) return false;
-    j.mindbody_sale = 'recording';
+    j.mindbody_sale = value;
     return true;
   }),
   setJourneySale: jest.fn(async (id, value) => { const j = journeys.get(Number(id)); if (j) j.mindbody_sale = String(value); return true; }),

@@ -337,6 +337,28 @@ async function expandCancellation(appointmentIds, phone = null) {
 }
 
 /**
+ * Before cancelling steps of a PAID journey: settle who has its Mindbody sale.
+ * No sale yet: claimed as 'manual', so none can start for a step that is about
+ * to go. Being recorded right now: busy, nothing may be cancelled yet (after 5
+ * minutes it was cut off by a restart and counts as unclear). Already recorded
+ * or unclear: returned per journey, because Mindbody can give a cancelled step
+ * back as an unused session, and the guest must not get credit on top of it.
+ */
+async function claimSaleForCancel(journeys) {
+  const sales = new Map(); // journey id → sale id, 'unknown' or 'recording'
+  for (const j of (journeys || []).filter(x => x.status === 'paid')) {
+    const claimed = await db.claimJourneySale(j.id, 'manual');
+    if (claimed === true) continue;
+    const now = claimed === null ? null : await db.getJourneyBooking(j.id);
+    if (!now) return { busy: true, sales };
+    const sale = now.mindbody_sale;
+    if (sale === 'recording' && Date.now() - new Date(now.paid_at).getTime() < 5 * 60000) return { busy: true, sales };
+    if (!['manual', 'failed'].includes(sale)) sales.set(j.id, sale);
+  }
+  return { busy: false, sales };
+}
+
+/**
  * Before the Mindbody cancels: an UNPAID journey is cancelled and its link is
  * closed so it can't be paid. Paid journeys are settled afterwards
  * (settleAfterCancel), because there only some steps may go.
@@ -372,4 +394,4 @@ async function settleAfterCancel(journeys, cancelledIds) {
   }
 }
 
-module.exports = { handlePaid, recordMindbodySale, handleExpired, releaseJourney, sweep, expandCancellation, closeAfterCancel, settleAfterCancel, journeyName, T };
+module.exports = { handlePaid, recordMindbodySale, handleExpired, releaseJourney, sweep, expandCancellation, claimSaleForCancel, closeAfterCancel, settleAfterCancel, journeyName, T };

@@ -1,6 +1,8 @@
 # Veiligheid
 Laatste check: 2026-12-23, branch journey-mindbody-payment (online betaling van een journey als verkoop in Mindbody), scope diff
 
+Diff-check 2026-12-23 (review PR #15, twee punten gefixt): (1) een annulering claimt eerst de Mindbody-verkoop van een betaalde journey, zodat er daarna geen verkoop meer kan starten; loopt de verkoop op dat moment, dan wordt er niets geannuleerd. (2) Staat de journey al als verkoop in Mindbody, dan zegt de tegoed-mail en de reden in het dashboard dat het team eerst een teruggekomen sessie moet weghalen, zodat de gast niet dubbel gecompenseerd wordt. Tests in `tests/journey-cancel.test.js`.
+
 Diff-check 2026-12-21: na een Stripe-betaling van een journey boekt de bot één verkoop in Mindbody (`/sale/checkoutshoppingcart`, eigen betaalmethode uit `MINDBODY_ONLINE_PAYMENT_METHOD_ID`; uit zolang die niet gezet is). Bedragen, klant en afspraken komen uitsluitend uit de eigen database (journey-rij en stappen) en PRICE_MAP, nooit uit gast- of modelinvoer; er gaat geen geld naar of van de gast. De verkoop gebeurt hooguit één keer (compare-and-swap op `journey_bookings.mindbody_sale`), wordt nooit opnieuw geprobeerd bij een onduidelijk antwoord (dan mail aan het team), en alleen als elke stap geboekt en betaald is en de bedragen precies optellen. Scanner: alleen de bekende uitzonderingen.
 
 Diff-check 2026-12-21 (overname-tekst): de vaste tekst die de pauzeknop naar de gast stuurt is vervangen (Fabiana). Alleen een constante string, geen input van gasten of het model, geen nieuwe routes of data. De herkenning van de oude tekst blijft, zodat oude chats goed gelezen worden. Scanner: alleen de bekende uitzonderingen. Regressietest: `tests/fabiana-takeover-notice.test.js`.

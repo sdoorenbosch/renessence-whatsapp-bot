@@ -3349,7 +3349,8 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
   // now, and paid_unbooked / needs_review are already with the team: cancelling
   // then would let state and credit drift (security review, 3 Dec 2026).
   // Nothing is cancelled in that case.
-  const busy = jx.journeys.find(j => j.status === 'paying');
+  const paying = jx.journeys.some(j => j.status === 'paying');
+  const { busy, sales } = paying ? { busy: true } : await journeyService.claimSaleForCancel(jx.journeys);
   if (busy) {
     return { error: 'journey_payment_processing', message: 'This combination\'s payment is being processed right now, so NOTHING was cancelled. Tell the customer briefly and ask them to try again in a minute (keep their confirmation; just call cancel_appointments again when they ask).' };
   }
@@ -3536,6 +3537,14 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
   }
 
   if (jx.journeys.length) await journeyService.settleAfterCancel(jx.journeys, cancelled);
+  const saleNotes = new Map();
+  for (const [journeyId, sale] of is_reschedule ? [] : sales) {
+    if (!cancelled.some(id => jx.journeyFor(id)?.id === journeyId)) continue;
+    const known = /^\d+$/.test(sale);
+    const note = `Combination is ${known ? `in Mindbody as sale ${sale}` : 'possibly in Mindbody as a sale'}: remove the cancelled treatment if it came back as an unused session`;
+    saleNotes.set(journeyId, note);
+    teamReasons.push(note);
+  }
   for (const { journey, cents, names } of journeyCredits.values()) {
     const label = `${journeyService.journeyName(journey)} combination: ${names.join(', ')}`;
     teamReasons.push(`Credit to add: ${label}`);
@@ -3546,6 +3555,7 @@ async function toolCancelAppointments(from, { appointment_ids, is_reschedule, is
         serviceName: label,
         dateTime: journey.steps?.[0]?.dateTime,
         amountCents: cents,
+        ...(saleNotes.has(journey.id) ? { saleNote: `${saleNotes.get(journey.id)}, before you add the credit. Otherwise the guest gets both.` } : {}),
       });
     } catch (mailErr) {
       db.logError('credit_request_failed', `Credit owed to ${from} for ${label} (€${cents / 100}) — the team email FAILED: ${mailErr.message}. MANUAL REVIEW: add the credit.`, '', JSON.stringify({ journeyId: journey.id }));

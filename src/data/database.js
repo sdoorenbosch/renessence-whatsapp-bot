@@ -1979,12 +1979,13 @@ async function updateJourneyIfStatus(id, fromStatuses, updates) {
 /**
  * The Mindbody sale for a paid journey is recorded at most once: the first
  * caller claims it ('recording'), then writes the sale id or the outcome.
+ * A cancel claims it as 'manual', so no sale can start after it.
  * true = claimed, false = someone already did, null = DB error.
  */
-async function claimJourneySale(id) {
+async function claimJourneySale(id, value = 'recording') {
   try {
     const r = await pool.query(
-      `UPDATE journey_bookings SET mindbody_sale = 'recording' WHERE id = $1 AND mindbody_sale IS NULL RETURNING id`, [id]);
+      `UPDATE journey_bookings SET mindbody_sale = $2 WHERE id = $1 AND mindbody_sale IS NULL RETURNING id`, [id, value]);
     return r.rowCount > 0;
   } catch (err) {
     logger.error('DB claimJourneySale error:', err.message);
