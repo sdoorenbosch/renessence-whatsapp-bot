@@ -1179,7 +1179,93 @@ async function addClientToClass(clientId, classId) {
   });
 }
 
+/**
+ * The single-session pricing option ("Infrared Sauna", Count 1) whose price
+ * matches our regular price. Recording an online payment buys this option for
+ * the appointment, so it must be the 1x option at that price — never a 3-pack
+ * or the €0 ClassPass option (both exist for the same session type, seen
+ * 14 Dec 2026). null when there is no exact match: the desk then closes the
+ * invoice by hand.
+ */
+const pricingOptionCache = new Map();
+async function findSinglePricingOption(sessionTypeId, priceCents) {
+  const key = `${sessionTypeId}:${priceCents}`;
+  if (pricingOptionCache.has(key)) return pricingOptionCache.get(key);
+  const services = await withRetry(async () => {
+    const headers = await authHeaders();
+    const res = await api.get('/sale/services', { headers, params: { SessionTypeIds: [sessionTypeId], limit: 200 } });
+    return res.data?.Services || [];
+  });
+  const matches = services.filter(s => Number(s.Count) === 1 && Math.round(Number(s.Price) * 100) === priceCents);
+  const id = matches.length === 1 ? String(matches[0].Id) : null;
+  pricingOptionCache.set(key, id);
+  return id;
+}
+
+// A sale is never retried: a 5xx or timeout can hide a sale that went
+// through, and a second try would put it in the books twice. Only an expired
+// token (401, rejected before anything happens) is retried.
+async function postSaleOnce(path, body) {
+  const send = async () => api.post(path, body, { headers: await authHeaders(), timeout: 30000 });
+  try {
+    return await send();
+  } catch (err) {
+    if (err.response?.status === 401) {
+      userToken = null;
+      tokenExpiry = null;
+      return send();
+    }
+    throw err;
+  }
+}
+
+function saleOutcomeUnknown(err) {
+  const status = err.response?.status;
+  return !status || status >= 500;
+}
+
+/**
+ * Record money the guest already paid online (Stripe) as ONE Mindbody sale
+ * for their booked appointments, so the desk can close the invoice (Paula,
+ * 21 Dec 2026: a paid journey showed only a note and its invoice stayed open).
+ * Each item buys its 1x pricing option for one appointment; discountCents
+ * brings it down to what the guest actually paid (a journey is 10% off). The
+ * payment uses the site's own custom payment method for online payments.
+ * Returns the sale id. code 'SALE_OUTCOME_UNKNOWN' = Mindbody did not answer
+ * clearly: the sale may exist, so nobody may simply try again.
+ */
+async function recordOnlinePayment({ clientId, items, amountCents, paymentMethodId }) {
+  try {
+    const res = await postSaleOnce('/sale/checkoutshoppingcart', {
+      ClientId: String(clientId),
+      Test: false,
+      InStore: true,
+      SendEmail: false,
+      LocationId: 1,
+      Items: items.map(i => ({
+        Item: { Type: 'Service', Metadata: { Id: Number(i.pricingOptionId) } },
+        Quantity: 1,
+        AppointmentIds: [Number(i.appointmentId)],
+        ...(i.discountCents > 0 ? { DiscountAmount: i.discountCents / 100 } : {}),
+      })),
+      Payments: [{ Type: 'Custom', Metadata: { Id: Number(paymentMethodId), Amount: amountCents / 100 } }],
+    });
+    const saleId = res.data?.ShoppingCart?.SaleId;
+    if (!saleId) {
+      const e = new Error('Checkout returned no sale id');
+      e.code = 'SALE_OUTCOME_UNKNOWN';
+      throw e;
+    }
+    return String(saleId);
+  } catch (err) {
+    if (err.code !== 'SALE_OUTCOME_UNKNOWN' && saleOutcomeUnknown(err)) err.code = 'SALE_OUTCOME_UNKNOWN';
+    throw err;
+  }
+}
+
 module.exports = {
+  findSinglePricingOption,
+  recordOnlinePayment,
   RESOURCE_MAP,
   getServices,
   getSessionTypeNames,

@@ -316,6 +316,8 @@ async function initialize() {
       ALTER TABLE conversation_status ADD COLUMN IF NOT EXISTS reopen_sent_at TIMESTAMPTZ;
       ALTER TABLE booking_events ADD COLUMN IF NOT EXISTS pay_first JSONB;
       ALTER TABLE booking_events ADD COLUMN IF NOT EXISTS journey_booking_id INTEGER;
+      ALTER TABLE journey_bookings ADD COLUMN IF NOT EXISTS mindbody_client_id VARCHAR(32);
+      ALTER TABLE journey_bookings ADD COLUMN IF NOT EXISTS mindbody_sale VARCHAR(40);
       ALTER TABLE conversation_messages ADD COLUMN IF NOT EXISTS campaign_id VARCHAR(64);
     `);
     logger.info('Database migrations applied');
@@ -1907,12 +1909,12 @@ async function query(text, params) {
 // The journey row decides; its booking_events steps follow. Every status move
 // is a compare-and-swap so the webhook, the sweep and a cancel can race safely.
 
-async function insertJourneyBooking({ phone, customerName, journeyId, variant, priceCents, steps, lang }) {
+async function insertJourneyBooking({ phone, customerName, journeyId, variant, priceCents, steps, lang, clientId }) {
   try {
     const r = await pool.query(
-      `INSERT INTO journey_bookings (phone, customer_name, journey_id, variant, price_cents, steps, lang)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7) RETURNING id`,
-      [phone, customerName || null, journeyId, variant, priceCents, JSON.stringify(steps || []), lang || 'en']
+      `INSERT INTO journey_bookings (phone, customer_name, journey_id, variant, price_cents, steps, lang, mindbody_client_id)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8) RETURNING id`,
+      [phone, customerName || null, journeyId, variant, priceCents, JSON.stringify(steps || []), lang || 'en', clientId ? String(clientId) : null]
     );
     return r.rows[0]?.id || null;
   } catch (err) {
@@ -1971,6 +1973,32 @@ async function updateJourneyIfStatus(id, fromStatuses, updates) {
   } catch (err) {
     logger.error('DB updateJourneyIfStatus error:', err.message);
     return null;
+  }
+}
+
+/**
+ * The Mindbody sale for a paid journey is recorded at most once: the first
+ * caller claims it ('recording'), then writes the sale id or the outcome.
+ * true = claimed, false = someone already did, null = DB error.
+ */
+async function claimJourneySale(id) {
+  try {
+    const r = await pool.query(
+      `UPDATE journey_bookings SET mindbody_sale = 'recording' WHERE id = $1 AND mindbody_sale IS NULL RETURNING id`, [id]);
+    return r.rowCount > 0;
+  } catch (err) {
+    logger.error('DB claimJourneySale error:', err.message);
+    return null;
+  }
+}
+
+async function setJourneySale(id, value) {
+  try {
+    await pool.query('UPDATE journey_bookings SET mindbody_sale = $2 WHERE id = $1', [id, String(value).slice(0, 40)]);
+    return true;
+  } catch (err) {
+    logger.error('DB setJourneySale error:', err.message);
+    return false;
   }
 }
 
@@ -2034,7 +2062,7 @@ async function getStaleJourneys(minutes) {
 
 module.exports = {
   insertJourneyBooking, getJourneyBooking, getJourneyBySession, updateJourneyIfStatus,
-  getJourneyStepRows, getJourneyByAppointmentId, getStaleJourneys, getOpenJourneysForPhone,
+  getJourneyStepRows, claimJourneySale, setJourneySale, getJourneyByAppointmentId, getStaleJourneys, getOpenJourneysForPhone,
   insertPayFirstRow, mergePayFirst, getPayFirstRowsForPhone, getActivePayFirstHolds, getPayFirstRowBySession,
   claimPayFirst, getPayFirstRowsForSweep, getBookingEventByPaymentIntent,
   flagQueueFailure, clearQueueFailure, QUEUE_FAIL_REASON,

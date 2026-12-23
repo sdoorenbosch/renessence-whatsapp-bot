@@ -139,7 +139,74 @@ async function handlePaid(session) {
   }
   await db.updateJourneyIfStatus(j.id, ['paying'], { status: 'paid' });
   await send(j.phone, T.confirmed(j.lang, j, outcome !== 'paid' && !!therapist));
+  // Not awaited: Mindbody can take up to 30 s and Stripe must get its answer.
+  module.exports.recordMindbodySale(j.id)
+    .catch(err => logger.error(`Journey ${j.id}: recording the Mindbody sale failed:`, err.message));
   return { httpStatus: 200, handled: true };
+}
+
+/**
+ * Put the online payment of a paid journey in Mindbody as one sale, so the
+ * desk can close the invoice (Paula, 21 Dec 2026: the journey showed "PAID
+ * online" in the notes, but the invoice could not be closed). Off until
+ * MINDBODY_ONLINE_PAYMENT_METHOD_ID names the site's custom payment method
+ * for online payments.
+ *
+ * Only when everything is certain: every step booked and paid, the client
+ * known, each step's 1x pricing option found at our regular price and the
+ * shares adding up to what the guest paid. Anything else is left to the desk
+ * (the note already says PAID online), never guessed. A sale is attempted at
+ * most once; an unclear answer goes to the team instead of a second try.
+ * Returns what happened, for the tests and the log.
+ */
+async function recordMindbodySale(journeyId) {
+  const methodId = Number(process.env.MINDBODY_ONLINE_PAYMENT_METHOD_ID) || null;
+  if (!methodId) return 'off';
+  const j = await db.getJourneyBooking(journeyId);
+  if (!j || j.status !== 'paid' || j.mindbody_sale) return 'skipped';
+  const manual = (why) => {
+    db.logError('journey_sale_manual', `Journey ${j.id} (${journeyName(j)}) is paid online but its sale was not put in Mindbody: ${why}. Close the invoice by hand with the online payment method (€${eur(j.price_cents)}).`, '', JSON.stringify({ journeyId: j.id }));
+    return 'manual';
+  };
+  if (!j.mindbody_client_id) return manual('the Mindbody client is not known');
+  const rows = (await db.getJourneyStepRows(j.id)).filter(r => r.status !== 'cancelled');
+  if (!rows.length || rows.some(r => r.status !== 'paid' || !r.mindbody_appointment_id || !r.session_type_id)) {
+    return manual('not every step is booked and paid');
+  }
+  if (rows.reduce((sum, r) => sum + Number(r.amount_cents || 0), 0) !== Number(j.price_cents)) {
+    return manual('the step amounts do not add up to the journey price');
+  }
+  const prices = paymentService.PRICE_MAP || {};
+  const items = [];
+  for (const r of rows) {
+    const regular = Number(prices[r.session_type_id]) || 0;
+    const discountCents = regular - Number(r.amount_cents);
+    if (!regular || discountCents < 0) return manual(`no regular price for ${r.service_name}`);
+    let pricingOptionId = null;
+    try { pricingOptionId = await mindbodyService.findSinglePricingOption(r.session_type_id, regular); } catch (_) { /* below */ }
+    if (!pricingOptionId) return manual(`no single pricing option at €${eur(regular)} for ${r.service_name}`);
+    items.push({ pricingOptionId, appointmentId: r.mindbody_appointment_id, discountCents });
+  }
+
+  if (await db.claimJourneySale(j.id) !== true) return 'skipped';
+  try {
+    const saleId = await mindbodyService.recordOnlinePayment({ clientId: j.mindbody_client_id, items, amountCents: Number(j.price_cents), paymentMethodId: methodId });
+    await db.setJourneySale(j.id, saleId);
+    logger.info(`Journey ${j.id}: online payment recorded in Mindbody as sale ${saleId}`);
+    return 'recorded';
+  } catch (err) {
+    const detail = err.response?.data?.Error?.Message || err.message;
+    if (err.code === 'SALE_OUTCOME_UNKNOWN') {
+      await db.setJourneySale(j.id, 'unknown');
+      db.logError('journey_sale_unknown', `Journey ${j.id}: Mindbody did not answer clearly when recording the online payment (${detail}). Check the client's sales in Mindbody before closing the invoice — it may already be there.`, '', JSON.stringify({ journeyId: j.id }));
+      teamAlert(j, 'CHECK — journey payment may or may not be in Mindbody',
+        `The online payment (€${eur(j.price_cents)}) was sent to Mindbody, but Mindbody did not answer clearly. Look at the client's sales: if the sale is there, nothing to do; if not, close the invoice by hand with the online payment method. Do not record it twice.`);
+      return 'unknown';
+    }
+    await db.setJourneySale(j.id, 'failed');
+    db.logError('journey_sale_failed', `Journey ${j.id}: Mindbody refused the online payment sale (${detail}). Close the invoice by hand with the online payment method (€${eur(j.price_cents)}).`, '', JSON.stringify({ journeyId: j.id }));
+    return 'failed';
+  }
 }
 
 /** Money in, outcome unclear: the team looks at it. Once per journey (compare-and-swap). */
@@ -305,4 +372,4 @@ async function settleAfterCancel(journeys, cancelledIds) {
   }
 }
 
-module.exports = { handlePaid, handleExpired, releaseJourney, sweep, expandCancellation, closeAfterCancel, settleAfterCancel, journeyName, T };
+module.exports = { handlePaid, recordMindbodySale, handleExpired, releaseJourney, sweep, expandCancellation, closeAfterCancel, settleAfterCancel, journeyName, T };

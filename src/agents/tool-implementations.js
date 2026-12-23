@@ -823,7 +823,7 @@ async function toolBookJourney(from, { itinerary_id, client_name, client_email, 
   const customerName = client_name || `${client.FirstName || ''} ${client.LastName || ''}`.trim() || null;
   const customerEmail = guest.email || guest.profileEmail || guest.storedEmail || conv.customerEmail || null;
   const shares = journeyShares(journey.priceCents, steps);
-  const journeyRowId = await db.insertJourneyBooking({ phone: from, customerName, journeyId: journey.id, variant: journey.variant, priceCents: journey.priceCents, steps, lang });
+  const journeyRowId = await db.insertJourneyBooking({ phone: from, customerName, journeyId: journey.id, variant: journey.variant, priceCents: journey.priceCents, steps, lang, clientId: client.Id });
   if (!journeyRowId) {
     return { error: 'booking_temporarily_unavailable', message: 'Our booking system could not be reached just now. Apologise and ask the customer to try again in a few minutes. Nothing was booked.' };
   }

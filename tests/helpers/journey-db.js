@@ -53,10 +53,17 @@ const db = {
 
   insertJourneyBooking: jest.fn(async (j) => {
     const id = ++nextJourneyId;
-    journeys.set(id, { id, phone: j.phone, customer_name: j.customerName, journey_id: j.journeyId, variant: j.variant, price_cents: j.priceCents, status: 'booking_rooms', stripe_session_id: null, steps: copy(j.steps), lang: j.lang, created_at: now(), paid_at: null, cancelled_at: null, cancel_reason: null });
+    journeys.set(id, { id, phone: j.phone, customer_name: j.customerName, journey_id: j.journeyId, variant: j.variant, price_cents: j.priceCents, status: 'booking_rooms', stripe_session_id: null, steps: copy(j.steps), lang: j.lang, created_at: now(), paid_at: null, cancelled_at: null, cancel_reason: null, mindbody_client_id: j.clientId ? String(j.clientId) : null, mindbody_sale: null });
     return id;
   }),
   getJourneyBooking: jest.fn(async (id) => copy(journeys.get(Number(id)))),
+  claimJourneySale: jest.fn(async (id) => {
+    const j = journeys.get(Number(id));
+    if (!j || j.mindbody_sale) return false;
+    j.mindbody_sale = 'recording';
+    return true;
+  }),
+  setJourneySale: jest.fn(async (id, value) => { const j = journeys.get(Number(id)); if (j) j.mindbody_sale = String(value); return true; }),
   getJourneyBySession: jest.fn(async (sid) => copy([...journeys.values()].find(j => j.stripe_session_id === sid))),
   updateJourneyIfStatus: jest.fn(async (id, allowed, updates) => {
     const j = journeys.get(Number(id));

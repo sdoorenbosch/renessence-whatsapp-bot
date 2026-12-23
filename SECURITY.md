@@ -1,5 +1,7 @@
 # Veiligheid
-Laatste check: 2026-12-16, branch dashboard-journey-label (combinatie zichtbaar in Bookings), scope diff
+Laatste check: 2026-12-21, branch journey-mindbody-payment (online betaling van een journey als verkoop in Mindbody), scope diff
+
+Diff-check 2026-12-21: na een Stripe-betaling van een journey boekt de bot één verkoop in Mindbody (`/sale/checkoutshoppingcart`, eigen betaalmethode uit `MINDBODY_ONLINE_PAYMENT_METHOD_ID`; uit zolang die niet gezet is). Bedragen, klant en afspraken komen uitsluitend uit de eigen database (journey-rij en stappen) en PRICE_MAP, nooit uit gast- of modelinvoer; er gaat geen geld naar of van de gast. De verkoop gebeurt hooguit één keer (compare-and-swap op `journey_bookings.mindbody_sale`), wordt nooit opnieuw geprobeerd bij een onduidelijk antwoord (dan mail aan het team), en alleen als elke stap geboekt en betaald is en de bedragen precies optellen. Scanner: alleen de bekende uitzonderingen.
 
 Diff-check 2026-12-16: `GET /api/dashboard/bookings` (achter de bestaande Bearer-check) geeft per regel de naam en totaalprijs van de combinatie mee (LEFT JOIN op journey_bookings) en kent `kind=journey|single`. De SQL wordt alleen uit vaste stukken opgebouwd; alle waarden gaan als $n-parameter mee en `kind` is een whitelist (scanner-hit D1 op regel 129 is daarom geen lek; `tests/dashboard-journey-bookings.test.js` pint dit). Geen nieuwe data voor gasten zichtbaar.
 
