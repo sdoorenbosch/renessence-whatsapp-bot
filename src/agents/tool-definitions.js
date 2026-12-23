@@ -3,6 +3,8 @@
  * These are the OpenAI function-calling tool schemas.
  */
 
+const { SAUNA_MASSAGE_VARIANTS } = require('../config/journeys');
+
 const TOOLS = [
   {
     type: 'function',
@@ -12,11 +14,12 @@ const TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          journey_id: { type: 'string', enum: ['recover', 'radiance'], description: 'Which journey.' },
-          variant: { type: 'string', enum: ['full', 'short'], description: 'full = the complete journey; short = the shorter version.' },
+          journey_id: { type: 'string', enum: ['recover', 'radiance', 'saunamassage'], description: 'Which journey. saunamassage = the sauna-before-massage tip (only after the customer tapped "Add sauna first").' },
+          variant: { type: 'string', enum: ['full', 'short', ...SAUNA_MASSAGE_VARIANTS], description: 'recover/radiance: full = the complete journey; short = the shorter version. saunamassage: "ir" (Infrared) or "fin" (Finnish) + the massage session type id, e.g. "ir31", "fin37".' },
           date: { type: 'string', description: 'Day to search, YYYY-MM-DD.' },
           oxygen: { type: 'string', enum: ['lying', 'seated'], description: 'Hyperbaric Oxygen Hydroxy position the customer chose. Required for journeys that start with Oxygen; ask the customer first.' },
-          therapist_id: { type: 'number', description: 'ONLY when the customer asked for a specific massage therapist: their staff id. Otherwise leave it out — a free therapist is booked automatically.' },
+          therapist_id: { type: 'number', description: 'ONLY when the customer asked for (or picked) a specific massage therapist: their staff id. Otherwise leave it out — a free therapist is booked automatically.' },
+          massage_time: { type: 'string', description: 'saunamassage only: the massage time HH:MM the customer already chose (from the massage slot). The server keeps that time and finds a sauna before it.' },
         },
         required: ['journey_id', 'variant', 'date'],
       },
@@ -34,6 +37,7 @@ const TOOLS = [
           client_name: { type: 'string', description: 'Customer full name.' },
           client_email: { type: 'string', description: 'Customer email, only as typed by the customer or already known.' },
           client_phone: { type: 'string', description: 'Web chat only: a phone number the visitor typed.' },
+          addon_led: { type: 'boolean', description: 'true when the customer chose the LED Light Face Therapy add-on for the massage (paid at reception).' },
         },
         required: ['itinerary_id', 'client_name', 'client_email'],
       },

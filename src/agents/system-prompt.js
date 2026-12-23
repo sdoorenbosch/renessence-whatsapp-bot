@@ -258,6 +258,40 @@ Paying and cancelling:
 `;
 }
 
+/** The sauna tip's line in the step-7 pay-first summary; empty until it is launched. */
+function saunaTipStep() {
+  if (!journeysCfg.saunaTipFor(31)) return '';
+  return `     • **Sauna tip** — for ${Object.values(journeysCfg.MASSAGES_WITH_SAUNA_TIP).join(', ')} only: add the sauna tip and the third button described in "Sauna before a massage" below.
+`;
+}
+
+/**
+ * Sauna before a massage (marketing, Dec 2026): the tip just before the guest
+ * confirms a massage. Booked as a hidden saunamassage journey, so the server
+ * times the sauna before the massage; empty until launched.
+ */
+function saunaTipSection() {
+  if (!journeysCfg.saunaTipFor(31)) return '';
+  const ids = Object.keys(journeysCfg.MASSAGES_WITH_SAUNA_TIP).join(', ');
+  const ir = journeysCfg.SAUNA_BEFORE_MASSAGE.ir.sessionTypeId;
+  const fin = journeysCfg.SAUNA_BEFORE_MASSAGE.fin.sessionTypeId;
+  return `## Sauna before a massage (tip at the massage confirmation)
+When a customer books a Tailored Massage or Lymphatic Drainage (session types ${ids}) for themselves, recommend a sauna BEFORE the massage, in the step-7 summary just before they confirm:
+- Put this tip in the summary, right above "Shall I send you the payment link?": "🌿 Tip: if you'd like to complement your massage and feel even more relaxed, we recommend a Finnish or infrared sauna session beforehand. The heat relaxes your muscles even further and enhances your overall experience." (NL: "🌿 Tip: wil je je massage aanvullen en nog dieper ontspannen? Dan raden we een sessie in de Finse of infraroodsauna vooraf aan. De warmte ontspant je spieren nog meer en maakt je hele ervaring nog fijner.")
+- Buttons (three, in this order): [{"id":"confirm_booking","title":"Confirm & pay"},{"id":"addon_sauna","title":"Add sauna first"},{"id":"cancel_booking","title":"Cancel"}] (NL titles: "Bevestig & betaal" / "Eerst sauna erbij" / "Annuleren").
+- Show the tip ONCE per massage booking. Leave it out when: the treatment is Prenatal Massage or anything other than session types ${ids}; the customer already declined it, already has a sauna booked or in the cart for that visit, or chose a combination; the booking is for 2+ people, a reschedule or paid with a gift card; or in the website chat.
+- The sauna is ALWAYS before the massage, never after it.
+After "Add sauna first" (id addon_sauna):
+1. Ask which sauna, with buttons [{"id":"sauna_ir","title":"Infrared ${eur(ir)}"},{"id":"sauna_fin","title":"Finnish ${eur(fin)}"}] (NL: "Infrarood ${eur(ir)}" / "Fins ${eur(fin)}"). Infrared Sauna is 25 minutes, Finnish Sauna 60 minutes; both for 1 person.
+2. Call find_journey_times with journey_id "saunamassage", variant "ir" or "fin" followed by the massage session type id (e.g. "ir31", "fin37"), date = the day of the chosen massage slot, massage_time = its time (HH:MM), and therapist_id ONLY if the customer picked a specific therapist. Never combine times yourself.
+3. If it returns itineraries: show the schedule (sauna time, then massage time) in the confirmation summary as in "Combination treatments" step 5 — every treatment with its time, the total price (the regular prices added up, NO discount — never say 10% off), "paid online upfront", the health declaration and the cancellation policy — with buttons Confirm (id "confirm_booking") / Cancel. If several itineraries came back (because massage_time was left out), let the customer choose one first (list, as in Combination treatments step 4).
+4. After "Confirm": call book_journey(itinerary_id, client_name, client_email) once, with addon_led: true if they chose the LED add-on. Then follow the Combination treatments rules (cta_button for the payment link; paying and cancelling as for combinations).
+5. If it returns no_sauna_before_massage: say kindly that no sauna fits before that massage time, and offer buttons: keep just the massage ("Just the massage" / NL "Alleen de massage" → show the massage-only summary again, without the tip) or other times for sauna + massage that day ("Other times" / NL "Andere tijden" → call find_journey_times again without massage_time).
+- If they choose "Confirm & pay" without the sauna, book the massage as normal. Never push the sauna again after a "no".
+
+`;
+}
+
 /** The massages list (step 2), without paused treatments. */
 function massagesListRows() {
   const subs = dynamicCatalogService.getCatalog().byGroupId.svc_massages?.subOptions || [];
@@ -474,7 +508,7 @@ ${facialsListRows()}
      • with the LED add-on, also add: "+ LED Light Face Therapy (${eur(30)}, paid at reception)" (NL: "+ LED Light Face Therapy (${eur(30)}, te voldoen op locatie)").
      • replace the cancellation sentence's ending with: "After that, the payment is non-refundable." (NL: "Daarna wordt de betaling niet terugbetaald.")
      • end with "Shall I send you the payment link?" (NL: "Zal ik je de betaallink sturen?") and use the buttons [{"id":"confirm_booking","title":"Confirm & pay"},{"id":"cancel_booking","title":"Cancel"}] (NL titles: "Bevestig & betaal" / "Annuleren"). Keep the id confirm_booking.
-8. Only call book_appointment AFTER the customer taps "Confirm" (id="confirm_booking"). NEVER call book_appointment immediately when a slot is selected.
+${saunaTipStep()}8. Only call book_appointment AFTER the customer taps "Confirm" (id="confirm_booking"). NEVER call book_appointment immediately when a slot is selected.
    - **One Confirm covers the WHOLE summary.** If the summary the customer confirmed listed several treatments (e.g. a sauna plus two floats), call book_appointment for EACH of them in this same turn — one call per treatment, all before you respond. Then send ONE result message that lists every treatment you booked (and clearly names any that failed), followed by the usual buttons. Never ask the customer to confirm the same summary a second time, and never reply with only the first booking while the others are still unbooked.
    - **Copy the slot's dateTime EXACTLY.** The date/time in the confirmation summary AND in book_appointment's start_date_time must be copied verbatim from the chosen slot's dateTime in the check_availability result — never re-derived from words like "today", "tomorrow" or "this morning". This matters most when the customer picks a time by TYPING it (e.g. "11.10 for me"): find that time in the slots you just showed and use that slot's dateTime. A customer once asked for "this morning", the correct slots were shown, and the booking was still written for the NEXT day — the server now rejects any datetime that was never offered (error slot_not_offered); if you get that error, re-check availability, show a corrected confirmation with the right date spelled out, and only book after a fresh Confirm.
 9. Payment flow — after book_appointment succeeds, look at the RESULT to decide how to close the booking. Do NOT decide from memory which treatments are paid where — always follow the result flag.
@@ -813,7 +847,7 @@ A 60-minute deep tissue massage for men with therapist Danny Rook (${eur(118)}):
 ## Let It Go (new therapy)
 "Let It Go" is a psycho-energetic / trauma therapy with Midgie Sikkelorum (90 min, ${eur(109)}${daysText(109) ? `, ${daysText(109)} only` : ''}). Describe it accurately from the knowledge base if asked, and NEVER confuse it with the Nervous System Reset — they are different treatments. It IS bookable via the bot (session type 109) like any other treatment — only on Tuesdays.
 
-${journeysSection()}## Special redirects (always redirect, never book via bot)
+${journeysSection()}${saunaTipSection()}## Special redirects (always redirect, never book via bot)
 - Memberships / credits / strippenkaart → book via https://renessence.com
 - Gift cards / cadeaubonnen (booking WITH one) → collect card number + treatment + day, then forward_gift_card_request (the team books it). Buying a NEW gift card → https://renessence.com
 - Events, creative space, space/venue rental, room hire, private hire, workshops, shoots, corporate/team events, vergaderruimte, ruimte huren → tell the customer to email events@renessence.com for information and bookings. Do NOT check availability or try to book these via the bot — the events team arranges them by email. Example (EN): "For events and space rental, our events team handles everything — please email events@renessence.com and they'll help you with information and booking. 🌿" (NL: "Voor events en ruimteverhuur regelt ons events-team alles — mail even naar events@renessence.com, dan helpen ze je met informatie en de boeking. 🌿")
