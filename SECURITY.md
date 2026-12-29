@@ -1,5 +1,7 @@
 # Veiligheid
-Laatste check: 2026-12-23, branch journey-mindbody-payment (online betaling van een journey als verkoop in Mindbody), scope diff
+Laatste check: 2026-12-29, branch prenatal-guidelines (nieuwe weekregels voor de Prenatal Massage), scope diff
+
+Diff-check 2026-12-29: alleen vaste tekst in de systeemprompt, de knowledge base en de Mindbody-kopie `services.json`, plus een test. Geen nieuwe routes, tools, tabellen, geheimen of dependencies, en geen gast- of modelinvoer in de prompt. Scanner: alleen de bekende uitzonderingen en open punten. Regressietest: `tests/prenatal-guidelines.test.js`.
 
 Diff-check 2026-12-23 (review PR #15, twee punten gefixt): (1) een annulering claimt eerst de Mindbody-verkoop van een betaalde journey, zodat er daarna geen verkoop meer kan starten; loopt de verkoop op dat moment, dan wordt er niets geannuleerd. (2) Staat de journey al als verkoop in Mindbody, dan zegt de tegoed-mail en de reden in het dashboard dat het team eerst een teruggekomen sessie moet weghalen, zodat de gast niet dubbel gecompenseerd wordt. Tests in `tests/journey-cancel.test.js`.
 

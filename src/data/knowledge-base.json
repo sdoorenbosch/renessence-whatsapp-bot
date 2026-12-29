@@ -70,7 +70,7 @@
     "health_intake": "Health Intake formulier is verplicht voor alle behandelingen. Elke 3 maanden bijwerken. Wijzigingen tussendoor direct doorgeven aan het team.",
     "age_minimum": "Minimumleeftijd 16 jaar. Gasten van 16-18 jaar moeten begeleid worden door een volwassene. Aankomst met kinderen = Late-Cancel met 100% kosten.",
     "medical_conditions": "Gasten met cardiovasculaire aandoeningen, ademhalingsproblemen, hoge/lage bloeddruk, diabetes of huidgevoeligheden moeten eerst een arts raadplegen.",
-    "pregnancy": "Sommige behandelingen zijn niet geschikt tijdens zwangerschap. Raadpleeg je arts en neem contact op voor het boeken.",
+    "pregnancy": "Sommige behandelingen zijn niet geschikt tijdens zwangerschap. Raadpleeg je arts en neem contact op voor het boeken. Voor de Prenatal Massage gelden eigen regels, afhankelijk van de week van de zwangerschap.",
     "waiver": "Bij boeking bevestig je onze voorwaarden, annuleringsbeleid en gezondheidsverklaring te accepteren.",
     "payment_methods": "Debitcard en creditcard. Bedrijfsfacturen op aanvraag. Bij membership >€1.000 is betaling via factuur mogelijk (30 dagen betalingstermijn)."
   },
@@ -179,12 +179,12 @@
         "description": "Gepersonaliseerde sessie waarbij de therapeut druk, ritme en techniek aanpast aan wat jouw lichaam nodig heeft. Combineert Oosterse en Westerse filosofieën voor een gebalanceerde, multi-sensory ervaring.",
         "types": {
           "Tailored Massage": "60min EUR 130 / 80min EUR 170",
-          "Prenatal Massage": "60min EUR 130 / 80min EUR 170 — geschikt na 1e trimester t/m week 36, met zwangerschapskussen",
+          "Prenatal Massage": "60min EUR 130 / 80min EUR 170 — met zwangerschapskussen. Van week 13 t/m 40: week 13-35 bij een zwangerschap zonder complicaties, week 36-40 alleen met vooraf akkoord van de verloskundige (zie de sectie \"Prenatal Massage\" in de instructies).",
           "Lymphatic Drainage": "60min EUR 130 / 80min EUR 170",
           "Foot Reflexology": "Beschikbaar in 60 of 80 min"
         },
         "add_on": "LED Light Face Therapy (Blue, Red, Near Infrared licht) — EUR 30. Vermindert ontsteking, stimuleert collageen.",
-        "pregnancy": "Alle massages geschikt na eerste trimester. Ondergoed of afdekking is verplicht tijdens de massage.",
+        "pregnancy": "Prenatal Massage: eigen regels per week (zie de sectie \"Prenatal Massage\" in de instructies). Andere massages: geschikt na eerste trimester. Ondergoed of afdekking is verplicht tijdens de massage.",
         "note": "Loyalty points kunnen NIET worden ingewisseld voor massages."
       },
       "facial": {
@@ -238,9 +238,9 @@
       }
     },
     "pregnancy_overview": {
-      "suitable": "Float (week 12-36), Prenatal Massage (na 1e trimester t/m week 36), alle vier de facials (week 12 t/m 36)",
+      "suitable": "Float (week 12-36), Prenatal Massage (week 13 t/m 40, week 36-40 met akkoord van de verloskundige), alle vier de facials (week 12 t/m 36)",
       "not_suitable": "Infrared Sauna, Oxygen Hydroxy, IV Drips",
-      "advice": "Altijd eerst arts raadplegen en contact opnemen met Renessence voor het boeken."
+      "advice": "Altijd eerst arts raadplegen en contact opnemen met Renessence voor het boeken. Uitzondering: voor de Prenatal Massage gelden de eigen regels per week (zie de sectie \"Prenatal Massage\" in de instructies)."
     }
   },
 
@@ -453,7 +453,7 @@
     "arrival_time": "Kom 10-15 minuten voor je behandeling. Reserve meer agenda-tijd voor omkleden, douchen en relaxen in de lounge.",
     "can_shower_after": "Ja, er is tijd om te douchen na de sessie.",
     "cancellation": "Gratis annuleren of verzetten tot 24 uur voor de afspraak. Daarna wordt 100% in rekening gebracht, ook bij verzetten. No-show = 100%. Binnen 24 uur mag iemand anders in jouw plaats komen; bij ziekte of een medisch noodgeval kun je met een medisch bewijs een uitzondering aanvragen — het team beslist.",
-    "pregnancy": "Sommige behandelingen zijn niet geschikt tijdens zwangerschap. Raadpleeg je arts en neem contact op voor het boeken.",
+    "pregnancy": "Sommige behandelingen zijn niet geschikt tijdens zwangerschap. Raadpleeg je arts en neem contact op voor het boeken. Voor de Prenatal Massage gelden eigen regels, afhankelijk van de week van de zwangerschap.",
     "medical_health": "Bij boeking bevestig je dat je geen medische aandoeningen hebt die de behandeling onveilig maken. Vul altijd het Health Intake formulier in.",
     "can_i_bring_guest": "Ja, gasten kunnen losse sessies boeken. Heat Reset 2-persoons lid mag altijd een ander (wisselend) persoon meenemen.",
     "can_i_share_membership": "Nee, memberships zijn persoonlijk. Uitzondering: Live HI bij afwezigheid van 2+ weken overdraagbaar.",
